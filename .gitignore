@@ -1,0 +1,109 @@
+# ============================================================
+# Patient-level data — NEVER commit
+# ============================================================
+*.csv
+*.xlsx
+*.xls
+*.tsv
+*.parquet
+*.feather
+*.dta
+*.sav
+*.rds
+*.RData
+*.rda
+
+# Allow CITATION / metadata CSVs explicitly (none yet, but reserved)
+!docs/citation_*.csv
+
+# ============================================================
+# Generated outputs
+# ============================================================
+output/
+outputs/
+results/
+results_*/
+figures/
+Figures/
+workspace/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.svg
+*.eps
+*.tiff
+Rplots.pdf
+*.bak
+*.bak*
+out_treatment_paths/
+output_pre_it_timing/
+
+# ============================================================
+# Logs / intermediates
+# ============================================================
+logs/
+log/
+*.log
+*.out
+*.err
+*.tmp
+*.cache
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+
+# ============================================================
+# R working files
+# ============================================================
+.Rproj.user/
+.Rhistory
+.Rapp.history
+.RData
+.Ruserdata
+
+# ============================================================
+# Python venvs / build artifacts
+# (the repository's own build/ directory holds analysis code and IS tracked)
+# ============================================================
+.venv/
+venv/
+env/
+.env
+dist/
+*.egg-info/
+
+# ============================================================
+# Editor / OS files
+# ============================================================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ============================================================
+# Project-specific exclusions
+# ============================================================
+data/
+Deep_research/
+node_modules/
+.cursor/
+.claude/
+.workbuddy/
+.minimax/
+_backup_before_lm_align/
+archieve/
+archive/
+*backup*
+
+# ============================================================
+# Manuscript / writing
+# ============================================================
+*.docx
+*.doc
+~$*
+manuscript_writing/
