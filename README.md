@@ -8,34 +8,7 @@ Sun Yat-sen University Cancer Center, 2016–2025.
 
 ---
 
-## Abstract
-
-**Purpose:** Immune checkpoint inhibitor (ICI) plus antiangiogenic therapy is less effective in high-risk
-unresectable hepatocellular carcinoma (HCC), a common phenotype that randomized trials underrepresent.
-Treatment allocation for this population remains controversial. We propose a strategy of induction hepatic
-arterial infusion chemotherapy (HAIC) with deferred immune checkpoint inhibitor (ICI) and antiangiogenic,
-using dynamic biomarkers to guide when treatment is added.
-
-**Methods:** We studied 3,579 patients with unresectable high-risk HCC treated at Sun Yat-sen University
-Cancer Center (2016–2025): 3,133 received first-line HAIC, classified into seven groups by systemic-therapy
-type (ICI, antiangiogenic, or combination) and timing (deferred, or concurrent to HAIC), and 446 received
-systemic therapy alone. OS was compared and a biomarker-guided strategy was tested by target trial emulation.
-
-**Results:** HAIC-based strategy was associated with longer OS than systemic therapy alone (HR 0.29-0.68).
-Among all patterns, HAIC deferred ICI showed the longest OS versus HAIC alone (HR, 0.53; 95% CI, 0.40-0.70;
-P < .001), followed by deferred ICI + antiangiogenic (HR, 0.64; 0.51-0.82; P < .001). Notably, deferred ICI
-was associated with longer OS than concurrent ICI in the extrahepatic metastasis subgroup (HR, 0.41;
-0.21-0.80; P = .009). Patients with insufficient AFP, PIVKA-II or PLR decline after induction HAIC derived a
-larger OS benefit from ICI-based therapy. In target trial emulations, biomarker-guided deferred strategies
-were associated with longer OS than early combination (deferred ICI: HR, 0.66; 0.46-0.93; P = .02; deferred
-ICI + antiangiogenic: HR, 0.65; 0.51-0.83; P < .001), whereas deferred ICI versus deferred ICI +
-antiangiogenic showed no detectable OS difference (HR, 0.62; 0.30-1.29; P = .20).
-
-**Conclusion:** Biomarker-guided deferred ICI following HAIC was associated with significantly longer OS
-than early combination in high-risk HCC; routine early antiangiogenic addition was not associated with
-longer OS.
-
-### Treatment groups
+## Treatment groups
 
 | Group token (in data files) | Reader-facing name | N |
 | --- | --- | --- |
@@ -149,7 +122,7 @@ HAIC-Immunotherapy-Strategy/
 | RMST from weighted KM, bootstrap CIs | `01_survival_comparison/05_rmst_and_landmark.py` |
 | RCS × treatment interaction (`rms::cph`, 3 knots, LR test, 200 bootstraps) | `04_rcs_interaction/` |
 | Clone-censor-weight target trial emulation | `06_target_trial_emulation/01_tte_engine.R` |
-| Stabilised IPCW: person-period pooled logistic model with cumulative weights (biomarker-guided arm); baseline logistic model for the day-14 censoring (early arm) | same |
+| Stabilised time-varying IPCW: monthly person-period pooled logistic model on baseline covariates and time-updated AFP / PIVKA-II / PLR changes, trigger status, HAIC cycles and ALBI score, with cumulative weights (biomarker-guided arm); baseline logistic model for the day-14 censoring (early arm) | same |
 | Weighted Cox on counting-process rows, `cluster = patient_id`, robust SE | same |
 | 500-replicate patient-level bootstrap with weight re-estimation; E-value | same |
 | Multiple imputation (`sklearn` IterativeImputer, random forest, seed 42) | applied when the analysis sets are built |

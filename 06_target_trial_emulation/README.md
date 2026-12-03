@@ -37,8 +37,9 @@ re-derives them and fails if the values in `CONFIGS` (top of the engine) drift.
 
 - **Censoring weights.** Biomarker-guided arm: monthly person-period rows; pooled logistic model of
   "still uncensored in this interval" on time bins, baseline covariates, the AFP / PLR / PIVKA-II
-  % changes known at the interval start (last observation carried forward), trigger status and cycles
-  received; stabilised cumulative weights, 99th-percentile truncation within arm. Early arm (censoring
+  % changes known at the interval start (last observation carried forward), trigger status, cycles
+  received and the ALBI score (Johnson formula from the latest albumin and total bilirubin; baseline ALBI
+  until the first follow-up measurement); stabilised cumulative weights, 99th-percentile truncation within arm. Early arm (censoring
   only at day 14): a single logistic model on baseline covariates.
 - **Hazard ratio.** Weighted Cox on `(start, stop]` counting-process rows with `cluster = patient_id`
   and robust standard errors; Schoenfeld test for proportional hazards; E-value.

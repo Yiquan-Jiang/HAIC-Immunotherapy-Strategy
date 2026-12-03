@@ -388,11 +388,18 @@ tv_locf <- function(x) {
   out
 }
 
+# ALBI score (Johnson et al.): 0.66 * log10(total bilirubin, umol/L) - 0.085 * albumin (g/L).
+tv_albi_johnson <- function(tbil, alb) {
+  tbil <- suppressWarnings(as.numeric(tbil)); alb <- suppressWarnings(as.numeric(alb))
+  ifelse(!is.na(tbil) & tbil > 0 & !is.na(alb), 0.66 * log10(tbil) - 0.085 * alb, NA_real_)
+}
+
 # One measurement table per patient: pre-HAIC cycle labs + post-HAIC monitoring.
 tv_build_meas <- function(lon, post_haic_df, bl_biomarkers) {
   pre <- lon %>% transmute(patient_id, day = days_from_start, is_cycle = 1L,
                            afp_chg = afp_chg_pct, plr_chg = plr_chg_pct,
-                           pivka_chg = pivka_chg_pct)
+                           pivka_chg = pivka_chg_pct,
+                           albi_lv = tv_albi_johnson(tbil, alb))
   post <- post_haic_df %>%
     left_join(bl_biomarkers %>% select(patient_id, plr_bl0, pivka_bl0),
               by = "patient_id") %>%
@@ -402,13 +409,15 @@ tv_build_meas <- function(lon, post_haic_df, bl_biomarkers) {
     transmute(patient_id, day = days_from_start, is_cycle = 0L,
               afp_chg = afp_chg_pct,
               plr_chg = (plr_x - plr_bl0) / pmax(plr_bl0, EPSILON) * 100,
-              pivka_chg = (pivka - pivka_bl0) / pmax(pivka_bl0, EPSILON) * 100)
+              pivka_chg = (pivka - pivka_bl0) / pmax(pivka_bl0, EPSILON) * 100,
+              albi_lv = tv_albi_johnson(tbil, alb))
   bind_rows(pre, post) %>%
     filter(!is.na(day)) %>%
     arrange(patient_id, day) %>%
     group_by(patient_id) %>%
     mutate(afp_f = tv_locf(afp_chg), plr_f = tv_locf(plr_chg),
-           pivka_f = tv_locf(pivka_chg), cycles_cum = cumsum(is_cycle)) %>%
+           pivka_f = tv_locf(pivka_chg), cycles_cum = cumsum(is_cycle),
+           albi_f = tv_locf(albi_lv)) %>%
     ungroup()
 }
 
@@ -426,7 +435,7 @@ tv_build_pp <- function(arm_df, meas_df, trig_day) {
   pp$uncens_k <- as.integer(!(is_last & pp$censored == 1L))
   pp$trig_now <- as.integer(trig_day[idx] / 30.44 <= pp$start)
   pp$tbin     <- cut(pp$start, TV_TBIN_BREAKS, right = FALSE)
-  pp$tv_afp <- NA_real_; pp$tv_plr <- NA_real_; pp$tv_pivka <- NA_real_
+  pp$tv_afp <- NA_real_; pp$tv_plr <- NA_real_; pp$tv_pivka <- NA_real_; pp$tv_albi <- NA_real_
   pp$has_meas <- 0L; pp$cycles_so_far <- 0L
   start_days <- pp$start * 30.44
   meas_split <- split(meas_df, meas_df$patient_id)
@@ -444,11 +453,14 @@ tv_build_pp <- function(arm_df, meas_df, trig_day) {
     pp$tv_pivka[r_has]      <- m$pivka_f[j_has]
     pp$cycles_so_far[r_has] <- m$cycles_cum[j_has]
     pp$has_meas[r_has]      <- 1L
+    pp$tv_albi[r_has]       <- m$albi_f[j_has]
   }
   # asinh(% change / 100): symmetric, tames the heavy right tail of AFP/PIVKA rises
   pp$tv_afp   <- asinh(coalesce(pp$tv_afp,   0) / 100)
   pp$tv_plr   <- asinh(coalesce(pp$tv_plr,   0) / 100)
   pp$tv_pivka <- asinh(coalesce(pp$tv_pivka, 0) / 100)
+  # ALBI level (not a change): baseline ALBI until the first follow-up albumin + bilirubin
+  if ("albi_bl" %in% names(pp)) pp$tv_albi <- coalesce(pp$tv_albi, pp$albi_bl)
   rownames(pp) <- NULL
   pp
 }
@@ -463,7 +475,8 @@ tv_fit_pooled <- function(pp, covars) {
   for (v in avail) pp[[v]][is.na(pp[[v]])] <- median(pp[[v]], na.rm = TRUE)
   keep <- function(v) length(unique(pp[[v]])) > 1
   avail <- avail[sapply(avail, keep)]
-  tv_terms <- c("tv_afp", "tv_plr", "tv_pivka", "has_meas", "trig_now", "cycles_so_far")
+  tv_terms <- c("tv_afp", "tv_plr", "tv_pivka", "has_meas", "trig_now", "cycles_so_far", "tv_albi")
+  pp$tv_albi[is.na(pp$tv_albi)] <- median(pp$tv_albi, na.rm = TRUE)
   if (Sys.getenv("TTE_TV_NO_TRIG") == "1") tv_terms <- setdiff(tv_terms, "trig_now")   # diagnostic variant
   if (Sys.getenv("TTE_TV_NO_TVTERMS") == "1") tv_terms <- character(0)                 # diagnostic variant: baseline + time only
   tv_terms <- if (length(tv_terms)) tv_terms[sapply(tv_terms, keep)] else character(0)
