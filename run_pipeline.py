@@ -120,6 +120,10 @@ STEPS = [
      [f"{TTEO}/step1_rcs_interaction/**/total_os/Fig_Main_RCS_5indicators.png"]),
     ("rcs", "rcs_pubfig_psm", "Rscript",
      f"{RCS}/13_publication_panels_psm.R", [], {}, []),
+    ("rcs", "decision_date_matching", "Rscript", f"{RCS}/14_decision_date_matching.R", [], {},
+     [f"{TTEO}/step1_rcs_interaction/decision_date_matching/decision_date_results.csv"]),
+    ("rcs", "negative_control", "Rscript", f"{RCS}/15_negative_control_start_dates.R", [], {},
+     [f"{TTEO}/step1_rcs_interaction/decision_date_matching/negative_control_summary.csv"]),
     # ── TTE ─────────────────────────────────────────────────────────────
     ("tte", "tte_cohorts", "Rscript", f"{TTE}/01_tte_engine.R", [TTE_DATA], {},
      [f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched/R_main_results.csv",

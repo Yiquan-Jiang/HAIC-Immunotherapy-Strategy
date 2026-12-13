@@ -30,7 +30,7 @@ Sun Yat-sen University Cancer Center, 2016–2025.
 
 ```
 HAIC-Immunotherapy-Strategy/
-├── run_pipeline.py                  runs all 73 analysis steps in dependency order and checks their outputs
+├── run_pipeline.py                  runs all 75 analysis steps in dependency order and checks their outputs
 ├── common/
 │   ├── paths.py / paths.R           directory layout shared by every script
 │   ├── group_names.py / .R          treatment-group names (single source of truth)
@@ -79,7 +79,10 @@ HAIC-Immunotherapy-Strategy/
 │   ├── 10_rcs_matrix_panel_composite_iptw.R    route B: 8 × 5 overview
 │   ├── 11_nlr_plr_independence.R
 │   ├── 12_publication_panels_iptw.R            publication panels, route B (Fig. S5)
-│   └── 13_publication_panels_psm.R             publication panels, route A
+│   ├── 13_publication_panels_psm.R             publication panels, route A
+│   ├── 14_decision_date_matching.R             interaction with both groups measured on the same decision date
+│   ├── 15_negative_control_start_dates.R       artificial start dates in HAIC-alone patients (no true interaction)
+│   └── decision_date_functions.R               risk sets, 1:4 matching and Cox models shared by 14 and 15
 │
 ├── 05_interaction_forest/           Stage 2b — categorical interaction forest plots
 │   ├── 01_forest_deferred_ici_matched.py            HAIC deferred ICI vs HAIC alone (PSM)
@@ -107,7 +110,7 @@ HAIC-Immunotherapy-Strategy/
 │
 ├── 08_figure_assembly/              assemble_figure2.py … assemble_figure7.py, build_figure_s1.py
 ├── 09_quality_control/              balance_and_overlap_report.py (SMD / ESS report for every weighting scheme)
-└── docs/PIPELINE_STEPS.md           the 73 steps with commands and environment variables
+└── docs/PIPELINE_STEPS.md           the 75 steps with commands and environment variables
 ```
 
 ---
@@ -121,6 +124,8 @@ HAIC-Immunotherapy-Strategy/
 | Overlap weighting (ATO) | `01_survival_comparison/07_overlap_weighting_pairwise.R`, `02_subgroup_analysis/` |
 | RMST from weighted KM, bootstrap CIs | `01_survival_comparison/05_rmst_and_landmark.py` |
 | RCS × treatment interaction (`rms::cph`, 3 knots, LR test, 200 bootstraps) | `04_rcs_interaction/` |
+| Decision-date matching: each patient starting deferred ICI-based therapy vs. up to four patients alive and untreated on that day, exact on HAIC cycles, calipers on the propensity score and the biomarker change; weighted Cox from that day, patient-clustered variance | `04_rcs_interaction/14_decision_date_matching.R` |
+| Negative control for both interaction analyses (randomly assigned start dates, 200 repetitions) | `04_rcs_interaction/15_negative_control_start_dates.R` |
 | Clone-censor-weight target trial emulation | `06_target_trial_emulation/01_tte_engine.R` |
 | Stabilised time-varying IPCW: monthly person-period pooled logistic model on baseline covariates and time-updated AFP / PIVKA-II / PLR changes, trigger status, HAIC cycles and ALBI score, with cumulative weights (biomarker-guided arm); baseline logistic model for the day-14 censoring (early arm) | same |
 | Weighted Cox on counting-process rows, `cluster = patient_id`, robust SE | same |
