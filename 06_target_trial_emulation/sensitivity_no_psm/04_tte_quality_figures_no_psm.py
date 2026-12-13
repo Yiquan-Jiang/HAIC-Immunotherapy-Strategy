@@ -272,7 +272,7 @@ def load_cohort(cohort_dir: str) -> CohortData:
         base = _read('R_Table2_baseline.csv'),
         clone = _read('R_clone_dataset.csv'),
         trig = _read('R_trigger_table.csv'),
-        # pway: cohort-specific; produced by 03_tte_pathway_classification.R
+        # pway: cohort-specific; produced by 03_tte_pathway_classification_no_psm.R
         # (not by the main TTE engine), so it may be absent for new cohorts.
         pway = _read('pathway_classification_table.csv', required=False),
         km_dyn   = _read('km_dynamic.csv'),

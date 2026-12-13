@@ -1,29 +1,17 @@
 #!/usr/bin/env Rscript
 # =============================================================================
-# Target Trial Emulation (TTE): IT_RULES applied to multiple cohorts
+# 01_tte_engine.R — target trial emulation by clone-censor-weight, Cohorts A, B and D
 # =============================================================================
-# Version    : IT_RULES_cohorts_v2 (extended from two-cohort original)
-# Purpose    : Applies the Clone-Censor-Weight IT-Rules pipeline from
-#              tte_IT_R_core_cohort_3matched.R to N cohorts (currently 3),
-#              each with its own output folder:
-#                (A) cohort_3matched              — matched_06 + all HAIC+I+T_concurrent
-#                                                   Rules: E3 route B（见 CONFIGS）
-#                                                   Adaptive add-on: immune + target (I+T)
-#                                                   Early arm: HAIC+I+T concurrent (<=14d)
-#                (B) cohort_7group_psm02          — matched_02 + all HAIC+I_concurrent
-#                                                   Rules: E3 route B（见 CONFIGS）
-#                                                   Adaptive add-on: immune only (I)
-#                                                   Early arm: HAIC+I concurrent (<=14d)
-#                (C) cohort_adaptiveI_vs_triplet  — matched_02 + all HAIC+I+T_concurrent
-#                                                   Rules: same as (B)
-#                                                   Adaptive add-on: immune only (I)
-#                                                   Early arm: HAIC+I+T triplet concurrent
-# Run        : Rscript 01_tte_engine.R <data_dir>
-# Framework  : Clone-Censor-Weight (CCW) with stabilized IPCW
-# Display    : Internal arm name 'dynamic' is displayed as "Biomarker-guided";
-#              early arm display label is per-cohort via cfg$display_early
-#              (see CONFIGS). Filenames (km_dynamic.csv, km_early_combo.csv) are
-#              preserved for downstream code regardless of display label.
+#   A  cohort_7group_psm02          biomarker-guided deferred ICI                   vs early concurrent ICI
+#   B  cohort_3matched              biomarker-guided deferred ICI + antiangiogenic  vs early concurrent ICI + antiangiogenic
+#   D  cohort_adaptiveI_vs_triplet  biomarker-guided deferred ICI                   vs early concurrent ICI + antiangiogenic
+# (Cohort C has its own time zero: 03_tte_cohort_c_first_ici.R.)
+#
+# Time zero   : first HAIC. Every eligible patient is cloned into both arms.
+# Weights     : day-0 weight x monthly time-varying censoring weight, stabilised, truncated at the 99th percentile
+#               within arm; both parts are re-estimated in every bootstrap replicate.
+# Run         : Rscript 01_tte_engine.R [<data_dir>]      (switches: README.md in this folder)
+# Arm names   : 'dynamic' is displayed as "Biomarker-guided"; the early-arm label is cfg$display_early.
 # =============================================================================
 
 Sys.setenv(LANG = "en_US.UTF-8")
@@ -211,12 +199,32 @@ for (nm in names(CONFIGS)) {
     CONFIGS[[nm]]$out_subdir <- paste0(CONFIGS[[nm]]$out_subdir, out_suffix)
 }
 # TTE_ONLY=<name>[,<name>...] 只跑指定队列，逗号分隔；不设则全跑。
-only_cfg <- Sys.getenv("TTE_ONLY")
+only_cfg <- Sys.getenv("TTE_ONLY", "cohort_7group_psm02,cohort_3matched,cohort_adaptiveI_vs_triplet")
 if (only_cfg != "") {
   want <- trimws(strsplit(only_cfg, ",")[[1]])
   miss <- setdiff(want, names(CONFIGS))
   if (length(miss)) stop("TTE_ONLY 指定了不存在的队列: ", paste(miss, collapse = ", "))
   CONFIGS <- CONFIGS[want]
+}
+
+# Eligibility pool (TTE_FULL_POOL, default 1): every patient starting first-line HAIC without earlier systemic
+# therapy, whatever treatment followed. TTE_FULL_POOL=0 restores the earlier pool (PSM-matched patients plus the
+# concurrent group), which selects on treatment received after time zero.
+if (Sys.getenv("TTE_FULL_POOL", "1") == "1") {
+  for (nm in names(CONFIGS)) {
+    CONFIGS[[nm]]$matched_ids_csv <- NULL
+    CONFIGS[[nm]]$exclude_groups  <- "before_haic"
+  }
+}
+# Drug-type adherence in Cohorts A and D (TTE_STRICT_TYPE, default 1): ICI-alone strategies require no antiangiogenic
+# agent before ICI or within 30 days after it; the early arm of Cohort D requires ICI and an antiangiogenic agent
+# started within 30 days of each other. Patients with a drug started before the first HAIC or without a start date
+# are not eligible. TTE_STRICT_TYPE=0 judges adherence on ICI timing only.
+if (Sys.getenv("TTE_STRICT_TYPE", "1") == "1") {
+  for (nm in intersect(names(CONFIGS), c("cohort_7group_psm02", "cohort_adaptiveI_vs_triplet"))) {
+    CONFIGS[[nm]]$strict_type <- TRUE
+    CONFIGS[[nm]]$early_want  <- if (nm == "cohort_7group_psm02") "I_only" else "I_and_T"
+  }
 }
 
 # =============================================================================
@@ -620,6 +628,21 @@ tv_fit_fixed <- function(arm_df, covars) {
   w
 }
 
+# Day-0 weights. A clone whose treatment on the day of the first HAIC already departs from its strategy is censored at
+# time zero and contributes no follow-up. The clones that remain are weighted by the inverse probability, given
+# baseline covariates, of being consistent with the strategy on day 0 (one logistic model per arm among all eligible
+# patients, stabilised by the marginal proportion), so that they stand for every eligible patient. The weight
+# multiplies the monthly censoring weight.  TTE_DAY0_WEIGHTS=0 drops these clones without re-weighting.
+DAY0_WEIGHTS <- Sys.getenv("TTE_DAY0_WEIGHTS", "1") == "1"
+tv_fit_day0 <- function(pool, covars) {         # pool: one row per eligible patient; kept = 1 if consistent on day 0
+  if (!DAY0_WEIGHTS || all(pool$kept == 1L) || all(pool$kept == 0L)) return(rep(1, nrow(pool)))
+  avail <- covars[covars %in% names(pool)]
+  for (v in avail) pool[[v]][is.na(pool[[v]])] <- median(pool[[v]], na.rm = TRUE)
+  avail <- avail[sapply(avail, function(v) length(unique(pool[[v]])) > 1)]
+  m <- suppressWarnings(glm(reformulate(avail, "kept"), data = pool, family = binomial(link = "logit")))
+  mean(pool$kept) / pmax(fitted(m), TV_PROB_FLOOR)
+}
+
 tv_truncate <- function(w, arm, q) {
   out <- w
   for (a in unique(arm)) {
@@ -634,45 +657,40 @@ tv_truncate <- function(w, arm, q) {
 #   trig_dyn / trig_early : trigger day (days; 9999 = never) per clone row
 tv_build_long <- function(dyn, early, both_dynamic, covars, bl_cov, meas_df,
                           trig_dyn, trig_early) {
-  # TTE_TV_KEEP_T0=1: clones artificially censored at time zero (e.g. ICI given on
-  # the day of first HAIC in the biomarker-guided arm) stay in the censoring model
-  # as a first-interval censoring row (stop = 0.01 mo, no event) instead of being
-  # dropped, so the remaining clones are re-weighted for them as for any other
-  # artificial censoring. They contribute no person-time to Cox / KM.
-  keep_t0 <- Sys.getenv("TTE_TV_KEEP_T0") == "1"
-  t0_fix <- function(a) {
-    if (keep_t0) {
-      z <- a$os_m <= 0 & a$censored == 1L
-      a$os_m[z] <- 0.01; a$event[z] <- 0L
-    }
-    a[a$os_m > 0, , drop = FALSE]
+  pool_of <- function(a) {                       # all eligible patients of one arm, before day-0 clones are dropped
+    a <- a[a$os_months > 0, ]
+    p <- left_join(data.frame(patient_id = a$patient_id, kept = as.integer(a$os_m > 0)), bl_cov, by = "patient_id")
+    p$w_day0 <- tv_fit_day0(p, covars)
+    p
   }
+  pool_dyn <- pool_of(dyn); pool_early <- pool_of(early)
+  day0_of  <- function(pp, pool) pool$w_day0[match(pp$patient_id, pool$patient_id)]
   dyn$.trig   <- trig_dyn          # attach before row filtering so trigger days stay aligned
   early$.trig <- trig_early
-  dyn   <- t0_fix(dyn)
-  early <- if (both_dynamic) t0_fix(early) else early[early$os_m > 0, , drop = FALSE]
+  dyn   <- dyn[dyn$os_m > 0, , drop = FALSE]
+  early <- early[early$os_m > 0, , drop = FALSE]
   trig_dyn   <- dyn$.trig
   trig_early <- early$.trig
   dyn   <- dyn   %>% left_join(bl_cov, by = "patient_id")
   early <- early %>% left_join(bl_cov, by = "patient_id")
   dyn_pp <- tv_build_pp(dyn, meas_df, trig_dyn)
-  dyn_pp$w_raw <- tv_fit_pooled(dyn_pp, covars)
+  dyn_pp$w_raw <- tv_fit_pooled(dyn_pp, covars) * day0_of(dyn_pp, pool_dyn)
   if (both_dynamic) {
     early_pp <- tv_build_pp(early, meas_df, trig_early)
-    early_pp$w_raw <- tv_fit_pooled(early_pp, covars)
+    early_pp$w_raw <- tv_fit_pooled(early_pp, covars) * day0_of(early_pp, pool_early)
   } else {
     early_pp <- early
     early_pp$k <- 1L; early_pp$start <- 0; early_pp$stop <- early_pp$os_m
     early_pp$event_k <- early_pp$event; early_pp$uncens_k <- 1L - early_pp$censored
     early_pp$trig_now <- 0L
-    early_pp$w_raw <- tv_fit_fixed(early, covars)
+    early_pp$w_raw <- tv_fit_fixed(early, covars) * day0_of(early_pp, pool_early)
   }
   cols <- c("patient_id", "arm", "k", "start", "stop", "event_k", "uncens_k",
             "os_m", "event", "censored", "sw_iptw", "w_raw", "trig_now")
   long <- bind_rows(dyn_pp[, cols], early_pp[, cols])
   long$sw <- tv_truncate(long$w_raw, long$arm, IPCW_TRUNCATION)
   long$A  <- as.integer(long$arm == "dynamic")
-  list(long = long, dyn_pp = dyn_pp, early_pp = early_pp)
+  list(long = long, dyn_pp = dyn_pp, early_pp = early_pp, pool_dyn = pool_dyn, pool_early = pool_early)
 }
 
 tv_cox <- function(long, wcol) {
@@ -713,6 +731,58 @@ tv_clone_weights <- function(long) {
   long %>% group_by(arm, patient_id) %>%
     slice_max(k, n = 1, with_ties = FALSE) %>% ungroup() %>%
     select(patient_id, arm, sw_tv = sw, w_raw_tv = w_raw)
+}
+
+# =============================================================================
+# Drug-type deviation — only when cfg$strict_type
+#   tI / tT : days from first HAIC to first ICI / first antiangiogenic (9999 = never)
+#   want    : "I_only" (add ICI; no antiangiogenic before ICI or within conc_w days after it) or
+#             "I_and_T" (add ICI + antiangiogenic, the two starts <= conc_w days apart)
+#   arm     : "early" (start by day early_grace) or "dynamic" (start within dyn_grace days after the trigger)
+# The clone is censored at the deviation day if still alive; deaths before it stay events.
+# =============================================================================
+strict_deviation <- function(tI, tT, g, trig, want, arm, early_grace, dyn_grace, conc_w) {
+  n <- length(tI)
+  dev <- rep(9999, n); why <- rep("Adherent", n)
+  upd <- function(mask, day, lab) {
+    hit <- !is.na(mask) & mask & day < dev
+    dev[hit] <<- day[hit]; why[hit] <<- lab
+  }
+  if (want == "I_only") {
+    s <- tI
+    upd(tT < 9999 & tT <= tI + conc_w, tT, "Non-adherent: wrong add-on type")
+    type_bad <- rep(FALSE, n)
+  } else {
+    s <- pmin(tI, tT)
+    combo_ok <- tI < 9999 & tT < 9999 & abs(tI - tT) <= conc_w
+    type_bad <- s < 9999 & !combo_ok
+  }
+  if (arm == "early") {
+    upd(s > early_grace, rep(early_grace, n), "Non-adherent: not started by day 14")
+    upd(s <= early_grace & type_bad, s + conc_w, "Non-adherent: wrong add-on type")
+  } else {
+    upd(trig == 0 & s < 9999, s, "Non-adherent: added without trigger")
+    upd(trig == 1 & s < g, s, "Non-adherent: added before trigger")
+    upd(trig == 1 & s > g + dyn_grace, g + dyn_grace, "Non-adherent: not added within grace")
+    upd(trig == 1 & s >= g & s <= g + dyn_grace & type_bad, s + conc_w, "Non-adherent: wrong add-on type")
+  }
+  why[why == "Adherent"] <- ifelse(s[why == "Adherent"] < 9999, "Adherent: add-on as required", "Adherent: no add-on")
+  list(dev = dev, why = why)
+}
+strict_arm <- function(pat, cfg, arm, dyn_grace) {
+  dyn_want <- if (cfg$treatment_mode == "I_only") "I_only" else "I_and_T"
+  want <- if (arm == "early" && !is.null(cfg$early_want)) cfg$early_want else dyn_want
+  dv <- strict_deviation(pat$tI, pat$tT, pat$eff_trigger_day, pat$eff_triggered, want,
+                         arm, EARLY_GRACE_DAYS, dyn_grace, CONC_WINDOW_DAYS)
+  a <- pat
+  a$arm <- if (arm == "early") "early_combo" else "dynamic"
+  a$os_m <- a$os_months; a$event <- a$death_status
+  cut_m <- dv$dev / 30.44
+  hit <- dv$dev < 9999 & a$os_months > cut_m
+  a$os_m[hit] <- cut_m[hit]; a$event[hit] <- 0L
+  a$censored <- as.integer(hit)
+  a$adherence <- dv$why
+  a
 }
 
 # =============================================================================
@@ -759,6 +829,21 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
     ))
     cat(sprintf("  whole-pool cohort (excluded: %s): %d\n",
                 paste(drop_groups, collapse = "/"), length(cohort_ids)))
+    # TTE_POOL_FROM (default 2019-01-01): first HAIC on or after this date; "none" = no restriction
+    pool_from <- Sys.getenv("TTE_POOL_FROM", "2019-01-01")
+    if (pool_from != "none") {
+      d0 <- as.Date(baseline_all$first_haic_date)
+      keep <- normalize_pid(baseline_all$patient_id[!is.na(d0) & d0 >= as.Date(pool_from)])
+      cohort_ids <- intersect(cohort_ids, keep)
+      cat(sprintf("  restricted to first HAIC >= %s: %d\n", pool_from, length(cohort_ids)))
+    }
+    # ineligible patients supplied by the user, one patient_id per row (TTE_EXCLUDE_IDS=<csv>; optional)
+    excl_file <- Sys.getenv("TTE_EXCLUDE_IDS", file.path(DATA_DIR, "tte_exclude_ids.csv"))
+    if (file.exists(excl_file)) {
+      ex_ids <- normalize_pid(read.csv(excl_file, stringsAsFactors = FALSE)$patient_id)
+      cohort_ids <- setdiff(cohort_ids, ex_ids)
+      cat(sprintf("  excluded by ID list (%d listed): %d remain\n", length(ex_ids), length(cohort_ids)))
+    }
   } else {
 
   m_path <- file.path(psm_dir, cfg$matched_ids_csv)
@@ -889,6 +974,15 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   } else {
     stop("Unknown treatment_mode: ", cfg$treatment_mode)
   }
+  if (isTRUE(cfg$strict_type)) {
+    bl$tI <- ifelse(bl$immune_flag == 1, bl$days_to_immune, 9999)
+    bl$tT <- ifelse(bl$target_flag == 1, bl$days_to_target, 9999)
+    no_date <- is.na(bl$tI) | is.na(bl$tT)
+    pre_t0  <- !no_date & (bl$tI < 0 | bl$tT < 0)
+    cat(sprintf("  [strict] excluded: started ICI/antiangiogenic before first HAIC = %d; drug without start date = %d\n",
+                sum(pre_t0), sum(no_date)))
+    bl <- bl[!(no_date | pre_t0), , drop = FALSE]
+  }
 
   n_eligible <- nrow(bl)
   cat(sprintf("  Eligible patients: %d\n", n_eligible))
@@ -961,6 +1055,19 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
                "mono_bl", "piv_bl")
   ps_vars <- ps_vars[ps_vars %in% names(bl)]
   for (v in ps_vars) bl[[v]][is.na(bl[[v]])] <- median(bl[[v]], na.rm = TRUE)
+  # Calendar year of time zero (TTE_IPCW_YEAR, default 1): indicator variables, earliest year as reference, in the
+  # censoring models of both arms but not in the (sensitivity-only) IPTW propensity score.
+  year_cols <- character(0)
+  if (Sys.getenv("TTE_IPCW_YEAR", "1") == "1") {
+    t0_year <- as.integer(format(as.Date(bl$first_haic_date), "%Y"))
+    if (anyNA(t0_year)) stop("TTE_IPCW_YEAR: ", sum(is.na(t0_year)), " missing first_haic_date")
+    for (y in sort(unique(t0_year))[-1]) {
+      bl[[paste0("t0_year_", y)]] <- as.integer(t0_year == y)
+      year_cols <- c(year_cols, paste0("t0_year_", y))
+    }
+    cat(sprintf("  T0 calendar year: reference %d, %s\n", min(t0_year),
+                paste(sprintf("%d=%d", as.integer(names(table(t0_year))), as.integer(table(t0_year))), collapse = ", ")))
+  }
 
   ps_formula <- as.formula(paste("treatment_added ~", paste(ps_vars, collapse = " + ")))
   ps_model <- glm(ps_formula, data = bl, family = binomial(link = "logit"))
@@ -1074,6 +1181,7 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   keep_cols <- c("patient_id", "os_months", "death_status", "sw_iptw",
                  "actual_treatment_day")
   if ("add_type" %in% names(bl)) keep_cols <- c(keep_cols, "add_type", "target_day")
+  if (isTRUE(cfg$strict_type)) keep_cols <- c(keep_cols, "tI", "tT")
   pat_df <- bl %>%
     select(all_of(keep_cols)) %>%
     left_join(trig_tbl, by = "patient_id") %>%
@@ -1208,6 +1316,19 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   cat(sprintf("  Wrote R_adherence_table.csv (%d rows = %d patients x 2 arms)\n",
               nrow(adher_tbl), nrow(dyn)))
 
+  } else if (isTRUE(cfg$strict_type)) {
+  early <- strict_arm(pat_df, cfg, "early", DYNAMIC_GRACE_DAYS)
+  dyn   <- strict_arm(pat_df, cfg, "dynamic", DYNAMIC_GRACE_DAYS)
+  for (a in list(dyn, early)) {
+    cat(sprintf("  [strict %s] deviation reasons:\n", a$arm[1]))
+    tb <- table(a$adherence)
+    for (nm in names(tb)) cat(sprintf("    %-40s %5d\n", nm, tb[[nm]]))
+    cat(sprintf("    alive at deviation (artificially censored): %d\n", sum(a$censored)))
+  }
+  adher <- bind_rows(dyn, early)
+  adher$addon_day <- if (cfg$early_want == "I_only") adher$tI else
+                       ifelse(adher$arm == "dynamic", adher$tI, pmin(adher$tI, adher$tT))
+
   } else {
 
   early <- pat_df %>% mutate(
@@ -1248,7 +1369,22 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   cat(sprintf("  Case 2 (untriggered, but received add-on):    %d censored\n", sum(dc_untrig)))
   cat(sprintf("  Case 3 (triggered, added EARLY before trig):  %d censored\n", sum(dc_early)))
 
+  dyn$adherence <- ifelse(dc_early,  "Non-adherent: added before trigger",
+                   ifelse(dc_untrig, "Non-adherent: added without trigger",
+                   ifelse(dc_trig,   "Non-adherent: not added within grace",
+                   ifelse(dyn$actual_treatment_day < 9999, "Adherent: add-on as required", "Adherent: no add-on"))))
+  early$adherence <- ifelse(early$non_compliant, "Non-adherent: not started by day 14", "Adherent: add-on as required")
+  adher <- bind_rows(dyn %>% mutate(censored = as.integer(cn_dyn)), early %>% mutate(censored = as.integer(censor_needed)))
+  adher$addon_day <- adher$actual_treatment_day
   }
+  # one row per patient and arm; `censored` = alive on the deviation day (read by 04_tte_quality_figures.py)
+  if (!identical(cfg$treatment_mode, "deferred_I_vs_deferred_IT"))
+    write.csv(adher %>% left_join(bl %>% select(patient_id, treatment_added), by = "patient_id") %>%
+                transmute(patient_id, arm, adherence, censored,
+                          arm_triggered = ifelse(arm == "dynamic", eff_triggered, 0L),
+                          arm_trigger_day = ifelse(arm == "dynamic" & eff_triggered == 1, eff_trigger_day, NA),
+                          trigger_stage, addon_day, treatment_added),
+              file.path(out_dir, "R_adherence_table.csv"), row.names = FALSE)
 
   clone_df <- bind_rows(
     dyn   %>% select(patient_id, arm, os_m, event, sw_iptw, censored),
@@ -1266,7 +1402,7 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   # ── Phase 6: IPCW weights ─────────────────────────────────────────────────
   cat("\n--- Phase 6: Stabilized IPCW weights ---\n")
   clone_df <- clone_df %>%
-    left_join(bl %>% select(patient_id, all_of(ps_vars)), by = "patient_id")
+    left_join(bl %>% select(patient_id, all_of(c(ps_vars, year_cols))), by = "patient_id")
 
   pre3_data <- lon %>%
     filter(haic_cycle == 3) %>%
@@ -1340,6 +1476,11 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
     ipcw_vars <- c(ps_vars, preit_cols[preit_cols %in% names(clone_df)])
     cat(sprintf("  IPCW covariates: baseline(%d) + pre-IT(%d)\n",
                 length(ps_vars), length(ipcw_vars) - length(ps_vars)))
+  }
+
+  if (length(year_cols)) {
+    ipcw_vars <- c(ipcw_vars, year_cols)
+    cat(sprintf("  IPCW covariates: + T0 year dummies (%d)\n", length(year_cols)))
   }
 
   if (!TV_MODE) {
@@ -1495,14 +1636,27 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   # ── Phase 6/7 (TV mode): pooled-logistic IPCW + counting-process Cox ──────
   cat("  [TV] time-varying IPCW: pooled logistic (dynamic arm), fixed-time logistic (early arm)\n")
   both_dyn <- identical(cfg$treatment_mode, "deferred_I_vs_deferred_IT")
+  # drug-type adherence can censor early-arm clones after day 14, so that arm also uses the monthly pooled model
+  early_pooled <- both_dyn || isTRUE(cfg$strict_type)
   meas_df  <- tv_build_meas(lon, post_haic_df, bl_biomarkers)
   bl_cov   <- bl %>% select(patient_id, all_of(ipcw_vars))
   trig_d   <- dyn$eff_trigger_day
   trig_e   <- if (both_dyn) early$eff_trigger_day2 else rep(9999, nrow(early))
-  tvb      <- tv_build_long(dyn, early, both_dyn, ipcw_vars, bl_cov, meas_df, trig_d, trig_e)
+  tvb      <- tv_build_long(dyn, early, early_pooled, ipcw_vars, bl_cov, meas_df, trig_d, trig_e)
   long_df  <- tvb$long
   dyn_pp_full   <- tvb$dyn_pp
   early_pp_full <- tvb$early_pp
+  # everything needed to re-estimate the censoring weights in a bootstrap sample (read by 10_laboratory_safety.R)
+  saveRDS(list(dyn_pp = dyn_pp_full, early_pp = early_pp_full, pool_dyn = tvb$pool_dyn, pool_early = tvb$pool_early,
+               ipcw_vars = ipcw_vars, early_pooled = early_pooled, truncation = IPCW_TRUNCATION,
+               prob_floor = TV_PROB_FLOOR, day0 = DAY0_WEIGHTS, fit_pooled = tv_fit_pooled, fit_fixed = tv_fit_fixed,
+               fit_day0 = tv_fit_day0),
+          file.path(out_dir, "tv_pp_full.rds"))
+  for (a in c("dyn", "early")) {
+    p0 <- tvb[[paste0("pool_", a)]]; w0 <- p0$w_day0[p0$kept == 1L]
+    cat(sprintf("  [TV] day 0, %s arm: %d of %d eligible patients consistent with the strategy; weight mean=%.2f max=%.2f, ESS=%.0f\n",
+                a, length(w0), nrow(p0), mean(w0), max(w0), sum(w0)^2 / sum(w0^2)))
+  }
   cat(sprintf("  [TV] person-period rows: dynamic=%d (clones %d), early=%d (clones %d)\n",
               nrow(dyn_pp_full), n_distinct(dyn_pp_full$patient_id),
               nrow(early_pp_full), n_distinct(early_pp_full$patient_id)))
@@ -1571,15 +1725,19 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
   cat(sprintf("  Bootstrap (N=%d, patient-level, weights re-estimated per replicate, all tau)...\n", N_BOOT))
   idx_d <- split(seq_len(nrow(dyn_pp_full)),   dyn_pp_full$patient_id)
   idx_e <- split(seq_len(nrow(early_pp_full)), early_pp_full$patient_id)
-  unique_pids <- unique(clone_df$patient_id); n_pids <- length(unique_pids)
+  pool_dyn <- tvb$pool_dyn; pool_early <- tvb$pool_early     # all eligible patients, same order in both arms
+  stopifnot(identical(pool_dyn$patient_id, pool_early$patient_id))
+  boot_day0 <- function(rows, pool, bi) tv_fit_day0(pool[bi, ], ipcw_vars)[match(rows$patient_id, pool$patient_id[bi])]
+  n_pids <- nrow(pool_dyn)
   boot_mat <- matrix(NA_real_, N_BOOT, length(RMST_TAUS))
   for (b in seq_len(N_BOOT)) {
-    boot_pids <- sample(unique_pids, n_pids, replace = TRUE)
+    bi <- sample(n_pids, n_pids, replace = TRUE); boot_pids <- pool_dyn$patient_id[bi]
     bd <- dyn_pp_full[unlist(idx_d[boot_pids], use.names = FALSE), , drop = FALSE]
     be <- early_pp_full[unlist(idx_e[boot_pids], use.names = FALSE), , drop = FALSE]
     if (nrow(bd) < 10 || nrow(be) < 10) next
-    bd$w_raw <- tv_fit_pooled(bd, ipcw_vars)
-    be$w_raw <- if (both_dyn) tv_fit_pooled(be, ipcw_vars) else tv_fit_fixed(be, ipcw_vars)
+    bd$w_raw <- tv_fit_pooled(bd, ipcw_vars) * boot_day0(bd, pool_dyn, bi)
+    be$w_raw <- (if (early_pooled) tv_fit_pooled(be, ipcw_vars) else tv_fit_fixed(be, ipcw_vars)) *
+                boot_day0(be, pool_early, bi)
     bd$sw <- pmin(bd$w_raw, quantile(bd$w_raw, IPCW_TRUNCATION))
     be$sw <- pmin(be$w_raw, quantile(be$w_raw, IPCW_TRUNCATION))
     kd <- tryCatch(tv_km(bd), error = function(e) NULL)
@@ -1807,7 +1965,7 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
       lymph_node_map    = ln_v
     )
     pat_tmp <- bl_data %>%
-      select(patient_id, os_months, death_status, sw_iptw, actual_treatment_day) %>%
+      select(patient_id, os_months, death_status, sw_iptw, actual_treatment_day, any_of(c("tI", "tT"))) %>%
       left_join(trig_t, by = "patient_id") %>%
       mutate(
         triggered = as.integer(!is.na(trigger_day)),
@@ -1816,6 +1974,17 @@ run_cohort <- function(cfg, baseline_all, longitudinal_all,
         eff_triggered = triggered
       )
 
+    if (isTRUE(cfg$strict_type)) {
+      early_s <- strict_arm(pat_tmp, cfg, "early", grace_d)
+      dyn_s   <- strict_arm(pat_tmp, cfg, "dynamic", grace_d)
+      if (TV_MODE) {
+        bl_cov_g <- bl_data %>% select(patient_id, all_of(ps_vars_list))
+        lg <- tv_build_long(dyn_s, early_s, TRUE, ps_vars_list, bl_cov_g, meas_df,
+                            dyn_s$eff_trigger_day, rep(9999, nrow(early_s)))$long
+        return(tv_cox_row(lg, "sw", label))
+      }
+      stop("TTE_STRICT_TYPE grace sensitivity is implemented for TV mode only")
+    }
     early_s <- pat_tmp %>% mutate(
       arm = "early_combo",
       nc = actual_treatment_day > EARLY_GRACE_DAYS,

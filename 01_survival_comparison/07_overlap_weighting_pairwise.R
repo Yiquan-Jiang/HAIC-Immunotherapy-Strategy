@@ -8,9 +8,8 @@
 # the 6 other HAIC strategies + Systemic_I+T, each weighted against HAIC alone.
 # (Set OW_REF=Systemic_I+T to reproduce the original vs-Systemic track, which fixes the
 #  no-HAIC arm's inadequate overlap under the joint 8-group IPTW — ESS 182/570.)
-#   - exact mean balance on the PS-model covariates (overlap/equipoise population)
-#   - varices DROPPED (uniformly 'No' in the Systemic source -> artifactual imbalance;
-#     kept dropped for ALL contrasts so one PS model is shared across the forest)
+#   - exact mean balance on the PS-model covariates (overlap/equipoise population); the 18
+#     covariates are those of the CBPS-IPTW model (02_iptw_cbps_survival.R)
 #   - weighted Cox HR (row group vs REF; HR<1 = row group better than REF)
 #   - per-contrast love plot + balance summary + ESS
 # Estimand: ATO (average treatment effect in the overlap population).
@@ -81,15 +80,16 @@ prep <- raw %>%
     ascites_bin      = if_else(ascites != "Absent", 1L, 0L),
     # ALBI 在 PS 里改为二分类（Grade 1 vs 2-3）：修正 ALBI 公式后 Grade 3 仅 36 例，
     # 部分治疗组为 0，三水平因子会产生退化的平衡诊断。业主 2026-07-30 裁决。
-    albi_23_fac      = factor(if_else(as.integer(albi_grade) >= 2L, 1L, 0L))
+    albi_23_fac      = factor(if_else(as.integer(albi_grade) >= 2L, 1L, 0L)),
+    varices_bin      = if_else(varices == "Yes", 1L, 0L)
   ) %>%
   filter(!is.na(os_months), os_months > 0, !is.na(death))
 
-# PS-model covariates (step3b set MINUS varices_bin)
+# PS-model covariates (same set as the CBPS-IPTW model)
 COVS <- c("afp_cat","pivka_log","tumor_gt10cm","tumor_multiple","pvtt_grade_cat",
           "hvtt_present","ivc_ra_present","distant_meta_bin","lymph_meta_bin",
           "ascites_bin","albi_23_fac","tbil_log","alb","plt","age",
-          "tumor_max_diameter_cm","nlr")
+          "tumor_max_diameter_cm","nlr","varices_bin")
 ow_formula <- as.formula(paste("treat ~", paste(COVS, collapse = " + ")))
 
 var_labels <- c(afp_cat = "AFP category", pivka_log = "log PIVKA-II",
@@ -98,7 +98,7 @@ var_labels <- c(afp_cat = "AFP category", pivka_log = "log PIVKA-II",
   distant_meta_bin = "Distant metastasis", lymph_meta_bin = "Lymph-node metastasis",
   ascites_bin = "Ascites", albi_23_fac = "ALBI grade 2-3", tbil_log = "log TBIL",
   alb = "Albumin", plt = "Platelets", age = "Age",
-  tumor_max_diameter_cm = "Max tumor diameter", nlr = "NLR")
+  tumor_max_diameter_cm = "Max tumor diameter", nlr = "NLR", varices_bin = "Esophagogastric varices")
 
 ess <- function(w) sum(w)^2 / sum(w^2)
 forest_rows <- list(); bal_rows <- list(); km_rows <- list(); wt_rows <- list()

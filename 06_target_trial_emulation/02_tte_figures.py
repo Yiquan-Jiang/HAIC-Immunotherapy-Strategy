@@ -3,7 +3,7 @@ Publication-quality figures for the IT-Rules TTE applied across multiple cohorts
 Reads CSV outputs from 01_tte_engine.R and generates figures per cohort.
 Uses the display label "Biomarker-deferred" (instead of "Dynamic"); the early
 arm label is per-cohort via LABEL_EARLY_BY_COHORT.
-Figure 5 only — author ruling A5 (2026-08-14): the in-figure arm label reads
+Main-text TTE figure only: the in-figure arm label reads
 "Biomarker-deferred", while prose/captions/supplement keep "biomarker-guided".
 
 Usage:
@@ -71,7 +71,7 @@ plt.rcParams.update({
     'legend.borderpad': 0.3,
     'legend.handlelength': 2.0,
     'figure.dpi': 150,
-    'savefig.dpi': 300,
+    'savefig.dpi': 600,
     'savefig.bbox': 'tight',
     'savefig.pad_inches': 0.05,
     'pdf.fonttype': 42,
@@ -82,7 +82,7 @@ plt.rcParams.update({
 RISK_TIMES = [0, 6, 12, 18, 24, 30, 36]
 KM_MAX     = 36
 
-# ── 每个臂的四种写法集中在一张表里（业主 2026-08-16 裁决 / Task I3）────────────
+# ── 每个臂的四种写法集中在一张表里────────────────────────────────────
 # 原先 full / short / favor / axis 分散在六个并行字典里，同一个臂因此在一张图里
 # 出现四个名字：标题 `Early concurrent ICI`、图例 `Early Combination`、
 # 风险表 `Early combo`、轴标 `early combination`；队列 D 更把试验臂写成
@@ -92,7 +92,7 @@ KM_MAX     = 36
 #   full  —— 图例（与面板标题同名）
 #   short —— 风险表行标签与 ΔRMST 轴标，是 full 的前缀式截断，不另起炉灶
 #   favor —— 「Favors …」文案（单列，避免对含缩写的标签 .lower() 把 ICI 写成 ici）
-# 图内一律用 `Biomarker-deferred`（A5 裁决），图外的 `biomarker-guided` 不受影响。
+# 图内一律用 `Biomarker-deferred`，图外的 `biomarker-guided` 不受影响。
 def _arm(full, short, favor):
     return {'full': full, 'short': short, 'favor': favor}
 
@@ -120,7 +120,11 @@ ARM_LABELS = {
         'early': _arm('Early concurrent ICI + antiangiogenic', 'Early concurrent',
                       'early concurrent ICI + T'),
     },
-    # 队列 D 的「early」槽位装的其实是第二个 biomarker-deferred 臂，不是同期组。
+    # 该队列的「early」槽位装的其实是第二个 biomarker-deferred 臂，不是同期组。
+    'cohort_C_ici_t0': {
+        'dyn':   _arm('ICI, antiangiogenic deferred', 'T deferred', 'deferred antiangiogenic'),
+        'early': _arm('ICI + antiangiogenic within 30 d', 'T with ICI', 'antiangiogenic with ICI'),
+    },
     'cohort_deferredI_vs_deferredIT': {
         'dyn':   _arm('Biomarker-deferred ICI', 'Deferred ICI', 'deferred ICI'),
         'early': _arm('Biomarker-deferred ICI + antiangiogenic', 'Deferred ICI + T',
@@ -129,6 +133,7 @@ ARM_LABELS = {
 }
 
 COHORT_TITLES = {
+    'cohort_C_ici_t0'             : 'Antiangiogenic deferred  vs  started with ICI',
     # 小标题一律写成「谁 vs 谁」；触发规则细节移到图注，不再挤在标题里。
     'cohort_3matched'             : 'Biomarker-deferred ICI + antiangiogenic  vs  Early concurrent ICI + antiangiogenic',
     'cohort_7group_psm02'         : 'Biomarker-deferred ICI  vs  Early concurrent ICI',
@@ -136,8 +141,8 @@ COHORT_TITLES = {
     'cohort_deferredI_vs_deferredIT': 'Biomarker-deferred ICI  vs  Biomarker-deferred ICI + antiangiogenic',
 }
 
-DEFAULT_COHORTS = ('cohort_3matched', 'cohort_7group_psm02', 'cohort_adaptiveI_vs_triplet',
-                   'cohort_deferredI_vs_deferredIT')
+# Cohorts A, B, C, D of the paper
+DEFAULT_COHORTS = ('cohort_7group_psm02', 'cohort_3matched', 'cohort_C_ici_t0', 'cohort_adaptiveI_vs_triplet')
 
 
 def fmt_p(p):
@@ -159,7 +164,7 @@ def fmt_p_val(p):
 def save_fig(fig, out_dir, name):
     for ext in ('.pdf', '.png'):
         path = os.path.join(out_dir, name + ext)
-        fig.savefig(path, dpi=300, bbox_inches='tight', pad_inches=0.05)
+        fig.savefig(path, dpi=600, bbox_inches='tight', pad_inches=0.05)
         print(f"  Saved: {path}")
     plt.close(fig)
 
@@ -217,9 +222,10 @@ def render_cohort(r_dir):
 
     # ── Figure 1: KM curves ──────────────────────────────────────────────────
     print("--- Figure 1: KM survival curves ---")
-    fig1 = plt.figure(figsize=(6.8, 5.9))
-    gs1  = fig1.add_gridspec(2, 2, height_ratios=[4.2, 1.1],
-                             width_ratios=[2.4, 10.0], hspace=0.12, wspace=0.05)
+    # 160 mm 主图（Figure 5）一行的左半：KM 约 3.5 in 宽，字号即印刷磅值
+    fig1 = plt.figure(figsize=(3.5, 2.85))
+    gs1  = fig1.add_gridspec(2, 2, height_ratios=[4.2, 1.15],
+                             width_ratios=[3.1, 10.0], hspace=0.16, wspace=0.05)
     ax_km = fig1.add_subplot(gs1[0, 1])
     ax_lb = fig1.add_subplot(gs1[1, 0])
     ax_rt = fig1.add_subplot(gs1[1, 1])
@@ -229,44 +235,49 @@ def render_cohort(r_dir):
     t_d = km_dyn['time'][mask_d].values;  s_d = km_dyn['surv'][mask_d].values
     t_e = km_early['time'][mask_e].values; s_e = km_early['surv'][mask_e].values
 
-    ax_km.step(t_d, s_d, where='post', color=COLOR_DYN, linewidth=2.0,
+    ax_km.step(t_d, s_d, where='post', color=COLOR_DYN, linewidth=1.2,
                linestyle='-',  label=f'{label_dyn} (n = {n_dyn:,})')
-    ax_km.step(t_e, s_e, where='post', color=COLOR_EARLY, linewidth=2.0,
+    ax_km.step(t_e, s_e, where='post', color=COLOR_EARLY, linewidth=1.2,
                linestyle='--', label=f'{label_early} (n = {n_early:,})')
 
-    for t_arr, s_arr, col in [(t_d, s_d, COLOR_DYN), (t_e, s_e, COLOR_EARLY)]:
-        ax_km.fill_between(t_arr,
-                           np.clip(s_arr - 0.04, 0, 1),
-                           np.clip(s_arr + 0.04, 0, 1),
-                           step='post', alpha=0.10, color=col)
+    # 原有的 ±0.04 固定宽度阴影已删除：它不是计算得到的
+    # 置信区间，画在加权 KM 上会被读成 95% CI。
 
     ax_km.set_xlim(0, KM_MAX + 0.5)
     ax_km.set_ylim(-0.02, 1.05)
-    ax_km.set_ylabel('Overall Survival Probability', fontsize=11)
+    ax_km.set_ylabel('Overall Survival Probability', fontsize=7.5)
+    # 3.5 in 宽放不下队列 B 的长标题：在 "vs" 处折行（只加换行，不改字）
+    title_txt = cohort_title if len(cohort_title) <= 52 else cohort_title.replace('  vs  ', '\nvs ')
     ax_km.set_title(f'IPCW-Weighted Kaplan-Meier Curves\n'
-                    f'{cohort_title}',
-                    fontweight='bold', pad=10, fontsize=11)
+                    f'{title_txt}',
+                    fontweight='bold', pad=5, fontsize=7.5)
     ax_km.set_xticks(RISK_TIMES)
     ax_km.yaxis.set_major_locator(mticker.MultipleLocator(0.2))
     ax_km.yaxis.set_minor_locator(mticker.MultipleLocator(0.1))
-    ax_km.tick_params(axis='both', which='both', direction='out')
-    ax_km.legend(loc='lower left', bbox_to_anchor=(0.02, 0.0), fontsize=9,
+    ax_km.tick_params(axis='both', which='both', direction='out', labelsize=7,
+                      width=0.6)
+    ax_km.tick_params(axis='both', which='major', length=2.5)
+    ax_km.tick_params(axis='both', which='minor', length=1.3)
+    for sp in ('left', 'bottom'):
+        ax_km.spines[sp].set_linewidth(0.6)
+    ax_km.legend(loc='lower left', bbox_to_anchor=(0.0, 0.0), fontsize=6,
                  frameon=False, handlelength=2.2, borderpad=0.2,
-                 labelspacing=0.35)
+                 labelspacing=0.3)
 
-    # 作者裁决 2026-09-04：主图不再标 PH test P 值（Schoenfeld 诊断已在补充材料
+    # 主图不再标 PH test P 值（Schoenfeld 诊断已在补充材料
     # Fig. S44/S54/S64/S74 完整呈现）；统计框改为底部锚定在图例之上，避免遮住
     # early 臂在 24–36 mo 的曲线尾部。
+    # 160 mm 版面下三行框会压到 early 臂尾部：P 并入 HR 行（与右侧森林图标题同式）
     ann_lines = [
-        f'HR = {hr:.2f} (95% CI {hr_lo:.2f}-{hr_hi:.2f})',
-        fmt_p(hr_p),
-        f'delta RMST (24 mo) = {rmst24["delta"]:+.2f} mo '
+        f'HR = {hr:.2f} (95% CI {hr_lo:.2f}\u2013{hr_hi:.2f}),  {fmt_p(hr_p)}',
+        f'\u0394RMST (24 mo) = {rmst24["delta"]:+.2f} mo '
         f'({rmst24["ci_lo"]:+.2f}, {rmst24["ci_hi"]:+.2f})',
     ]
-    ax_km.text(0.98, 0.145, '\n'.join(ann_lines),
+    ax_km.text(0.99, 0.185, '\n'.join(ann_lines),
                transform=ax_km.transAxes,
-               fontsize=8.5, va='bottom', ha='right', bbox=STATS_BOX,
-               linespacing=1.4)
+               fontsize=6, va='bottom', ha='right',
+               bbox={**STATS_BOX, 'boxstyle': 'round,pad=0.3'},
+               linespacing=1.2)
 
     risk_d = risk_tbl[risk_tbl['arm'] == 'dynamic'].copy()
     risk_e = risk_tbl[risk_tbl['arm'] == 'early_combo'].copy()
@@ -274,13 +285,13 @@ def render_cohort(r_dir):
     ax_lb.set_xlim(0, 1); ax_lb.set_ylim(0, 3.0); ax_lb.axis('off')
     y_dyn, y_early = 1.7, 0.85
     ax_lb.text(0.98, 2.55, 'No. at risk',
-               ha='right', va='center', fontsize=9,
+               ha='right', va='center', fontsize=6.5,
                color=GRAY_DARK, fontweight='bold')
     ax_lb.text(0.98, y_dyn, label_dyn_short,
-               ha='right', va='center', fontsize=8.5,
+               ha='right', va='center', fontsize=6,
                color=COLOR_DYN, fontweight='bold')
     ax_lb.text(0.98, y_early, label_early_short,
-               ha='right', va='center', fontsize=8.5,
+               ha='right', va='center', fontsize=6,
                color=COLOR_EARLY, fontweight='bold')
 
     ax_rt.set_xlim(0, KM_MAX + 0.5); ax_rt.set_ylim(0, 3.0); ax_rt.axis('off')
@@ -293,60 +304,76 @@ def render_cohort(r_dir):
         # 直接顶到左边 ax_lb 的行标签上，实测渲染成 `Early combo1,589`。
         ha0 = 'left' if t_pt == RISK_TIMES[0] else 'center'
         ax_rt.text(t_pt, y_dyn,   f'{n_d:,}',
-                   ha=ha0, va='center', fontsize=9,
+                   ha=ha0, va='center', fontsize=6.5,
                    color=COLOR_DYN, fontweight='bold')
         ax_rt.text(t_pt, y_early, f'{n_e:,}',
-                   ha=ha0, va='center', fontsize=9,
+                   ha=ha0, va='center', fontsize=6.5,
                    color=COLOR_EARLY, fontweight='bold')
 
-    ax_rt.text(KM_MAX / 2, 0.05, 'Time from First HAIC (months)',
-               ha='center', va='center', fontsize=11, color=GRAY_DARK)
+    ax_rt.text(KM_MAX / 2, 0.05, 'Time from first ICI dose (months)' if key == 'cohort_C_ici_t0'
+               else 'Time from first HAIC (months)',
+               ha='center', va='center', fontsize=7.5, color=GRAY_DARK)
     save_fig(fig1, r_dir, 'R_Fig1_KM_full')
 
     # ── Figure 2: delta RMST forest plot ─────────────────────────────────────
     print("--- Figure 2: delta RMST forest plot ---")
-    labels = [f'delta RMST  (tau = {int(r["tau"])} mo)' for _, r in rmst_df.iterrows()]
+    # 行标签只写 τ：「delta RMST」已在 x 轴标题里，160 mm 版面放不下两处重复
+    labels = [f'\u03c4 = {int(r["tau"])} mo' for _, r in rmst_df.iterrows()]
     ests  = rmst_df['delta'].tolist()
     lo_ci = rmst_df['ci_lo'].tolist()
     hi_ci = rmst_df['ci_hi'].tolist()
     pvals = rmst_df['p'].tolist()
     n_items = len(labels)
 
-    fig2, ax_f = plt.subplots(figsize=(5.5, 0.70 * n_items + 2.2))
+    # 160 mm 主图（Figure 5）一行的右半。数值放在轴右侧固定成列（原来紧跟在 CI 右端，
+    # 窄 CI 时压到菱形上），横轴只按数据范围取，不再为文字预留空白。
+    import matplotlib.transforms as mtransforms
+    fig2, ax_f = plt.subplots(figsize=(2.95, 2.65))
+    fig2.subplots_adjust(left=0.19, right=0.47, top=0.84, bottom=0.31)
     y_pos = np.arange(n_items)[::-1].astype(float)
+    col_x = mtransforms.blended_transform_factory(fig2.transFigure, ax_f.transData)
 
     for i in range(n_items):
         yi  = y_pos[i]
         est = ests[i]; cli = lo_ci[i]; chi = hi_ci[i]; p = pvals[i]
         col = COLOR_DYN if est >= 0 else COLOR_EARLY
-        ax_f.plot([cli, chi], [yi, yi], color=col, linewidth=2.0,
+        ax_f.plot([cli, chi], [yi, yi], color=col, linewidth=1.2,
                   solid_capstyle='round', zorder=3)
-        ax_f.scatter([est], [yi], marker='D', s=80, color=col, zorder=5,
-                     edgecolors='white', linewidths=0.8)
-        p_str = fmt_p_val(p)
-        ax_f.text(chi + 0.15, yi,
-                  f'{est:+.2f} ({cli:+.2f}, {chi:+.2f})   P = {p_str}',
-                  va='center', fontsize=8.5, color=GRAY_DARK)
+        ax_f.scatter([est], [yi], marker='D', s=24, color=col, zorder=5,
+                     edgecolors='white', linewidths=0.4)
+        ax_f.text(0.50, yi, f'{est:+.2f} ({cli:+.2f}, {chi:+.2f})', transform=col_x,
+                  ha='left', va='center', fontsize=6, color=GRAY_DARK)
+        ax_f.text(0.995, yi, fmt_p(p), transform=col_x,
+                  ha='right', va='center', fontsize=6, color=GRAY_DARK)
+    hdr_y = n_items - 0.45
+    ax_f.text(0.50, hdr_y, '\u0394RMST, mo (95% CI)', transform=col_x,
+              ha='left', va='center', fontsize=6, fontweight='bold', color=GRAY_MED)
+    ax_f.text(0.995, hdr_y, 'P', transform=col_x, ha='right', va='center',
+              fontsize=6, fontweight='bold', color=GRAY_MED, style='italic')
 
-    ax_f.axvline(x=0, color='#555555', linestyle='--', linewidth=0.9, zorder=1)
+    ax_f.axvline(x=0, color='#555555', linestyle='--', linewidth=0.6, zorder=1)
     ax_f.set_yticks(y_pos)
-    ax_f.set_yticklabels(labels, fontsize=9.5)
-    ax_f.set_xlabel(f'delta RMST: {axis_dyn} - {axis_early} (months)', fontsize=10)
-    ax_f.set_title(
-        f'HR = {hr:.2f} (95% CI {hr_lo:.2f}-{hr_hi:.2f}),  {fmt_p(hr_p)}',
-        fontsize=9.5, fontweight='bold', pad=10)
+    ax_f.set_yticklabels(labels, fontsize=6.5)
+    ax_f.tick_params(axis='x', labelsize=6.5, length=2.5, width=0.6)
+    ax_f.spines['bottom'].set_linewidth(0.6)
+    ax_f.set_xlabel(f'\u0394RMST (months)\n{axis_dyn} \u2212 {axis_early}', fontsize=6.5,
+                    labelpad=2)
+    fig2.text(0.5, 0.985,
+              f'HR = {hr:.2f} (95% CI {hr_lo:.2f}\u2013{hr_hi:.2f}),  {fmt_p(hr_p)}',
+              ha='center', va='top', fontsize=7, fontweight='bold')
 
-    xl = min(lo_ci) - 0.5
-    xr = max(hi_ci) + max(3.5, (max(hi_ci) - min(lo_ci)) * 0.85)
+    xl = min(min(lo_ci), 0) - 0.6
+    xr = max(max(hi_ci), 0) + 0.6
     ax_f.set_xlim(xl, xr)
-    ax_f.set_ylim(-1.2, n_items - 0.2)
+    ax_f.set_ylim(-0.6, n_items - 0.1)
 
-    ax_f.text(0.02, -0.18, f'\u2190 Favors {favor_early}',
-              transform=ax_f.transAxes, ha='left', va='center',
-              fontsize=8.5, color=COLOR_EARLY)
-    ax_f.text(0.98, -0.18, f'Favors {favor_dyn} \u2192',
-              transform=ax_f.transAxes, ha='right', va='center',
-              fontsize=8.5, color=COLOR_DYN)
+    # 两段放不进同一行：左段贴轴左、右段贴轴右，上下错开一行
+    ax_f.annotate(f'\u2190 Favors {favor_early}', xy=(0, 0), xycoords='axes fraction',
+                  xytext=(0, -36), textcoords='offset points', ha='left', va='center',
+                  fontsize=6, color=COLOR_EARLY)
+    ax_f.annotate(f'Favors {favor_dyn} \u2192', xy=(1, 0), xycoords='axes fraction',
+                  xytext=(0, -44), textcoords='offset points', ha='right', va='center',
+                  fontsize=6, color=COLOR_DYN)
     ax_f.spines['left'].set_visible(False)
     ax_f.tick_params(left=False)
     save_fig(fig2, r_dir, 'R_Fig2_forest')

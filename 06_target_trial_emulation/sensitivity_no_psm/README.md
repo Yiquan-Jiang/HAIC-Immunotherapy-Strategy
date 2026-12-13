@@ -1,12 +1,11 @@
 # sensitivity_no_psm — the same emulation without the PSM-based eligibility pool
 
-**Sensitivity analysis, not the primary result.**
+**Earlier version, kept for reference; not used for the reported results.**
 
-`01_tte_engine_no_psm.R` is `../01_tte_engine.R` with one change: eligibility is not the union of
-propensity-score-matched pairs and the concurrent arm, but the full strategy groups read directly from
-`main_group` (HAIC alone ∪ HAIC deferred X ∪ HAIC concurrent X). Trigger rules, censoring, the
-time-varying IPCW, the clustered Cox model, RMST and the sensitivity analyses are identical, so the
-difference in hazard ratios isolates the effect of the eligibility pool.
+`01_tte_engine_no_psm.R` takes the full strategy groups read directly from `main_group` (HAIC alone ∪ HAIC deferred X ∪
+HAIC concurrent X) instead of the matched pairs that earlier versions of `../01_tte_engine.R` used. The main engine now
+uses all patients of the study cohort itself, and adds day-0 weights, calendar year in the censoring model, the
+type of add-on in Cohorts A and D, and the 2019 start, none of which is implemented here.
 
 | Cohort key (no PSM) | Primary counterpart | Composition |
 | --- | --- | --- |

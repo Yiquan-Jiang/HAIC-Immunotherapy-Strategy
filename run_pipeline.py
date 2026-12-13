@@ -36,6 +36,8 @@ S1R = "results"
 S1F = "figures"
 TTEO = "output"
 TTE_DATA = "{SB}/data/tidy_data"
+TTER = f"{TTEO}/step3_tte/IT_RULES_R_cohorts"
+TTE_ABD = ["cohort_7group_psm02", "cohort_3matched", "cohort_adaptiveI_vs_triplet"]   # Cohorts A, B, D
 
 E8 = {"EIGHT_GROUP": "1"}
 MIN_PNG = 20_000          # 小于此体积的 PNG 视为画空了
@@ -51,6 +53,8 @@ STEPS = [
     ("stage1", "step3b_iptw", "Rscript", f"{S1}/02_iptw_cbps_survival.R", [], E8,
      [f"{S1R}/psm_vs_template_8group/survival_gps_final.csv",
       f"{S1R}/psm_vs_template_8group/iptw_rmst_diff.csv"]),
+    ("stage1", "rmst_bootstrap_ci", "Rscript", f"{S1}/15_rmst_bootstrap_ci.R", [], E8,
+     [f"{S1R}/psm_vs_template_8group/iptw_rmst_bootstrap_reps.csv"]),
     ("stage1", "step4_km", "python3", f"{S1}/03_kaplan_meier_curves.py", [], E8,
      [f"{S1F}/km_8group/*.png"]),
     ("stage1", "step4b_km_template", "python3", f"{S1}/04_kaplan_meier_matched_pairs.py",
@@ -64,6 +68,8 @@ STEPS = [
     ("stage1", "step5e_ow_vs_sysit", "Rscript", f"{S1}/07_overlap_weighting_pairwise.R", [],
      {"OW_REF": "Systemic_I+T"},
      [f"{S1R}/ow_vs_systemic_it_8group/ow_forest_data.csv"]),
+    ("stage1", "landmark_42_day", "Rscript", f"{S1}/16_landmark_42_day_sensitivity.R", [], {},
+     [f"{S1R}/landmark42/ow_landmark42.csv", f"{S1R}/landmark42/psm_landmark42.csv"]),
     ("stage1", "step5f_forest_ow", "python3", f"{S1}/08_forest_overlap_weighting.py", [], E8,
      [f"{S1F}/ow_vs_haic_alone_8group/*.png"]),
     ("stage1", "step5g_km_ow", "python3", f"{S1}/10_kaplan_meier_overlap_weighting.py", [], E8,
@@ -122,32 +128,30 @@ STEPS = [
      f"{RCS}/13_publication_panels_psm.R", [], {}, []),
     ("rcs", "decision_date_matching", "Rscript", f"{RCS}/14_decision_date_matching.R", [], {},
      [f"{TTEO}/step1_rcs_interaction/decision_date_matching/decision_date_results.csv"]),
-    ("rcs", "negative_control", "Rscript", f"{RCS}/15_negative_control_start_dates.R", [], {},
-     [f"{TTEO}/step1_rcs_interaction/decision_date_matching/negative_control_summary.csv"]),
     # ── TTE ─────────────────────────────────────────────────────────────
     ("tte", "tte_cohorts", "Rscript", f"{TTE}/01_tte_engine.R", [TTE_DATA], {},
-     [f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched/R_main_results.csv",
-      f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_deferredI_vs_deferredIT/R_main_results.csv"]),
-    # 业主 2026-08-09 指定的 IPCW 精简变量集敏感性（四个队列各跑一遍）。
-    # 原先的 _preit / _pre3 两套增广口径今天已被否决并归档，故移除。
+     [f"{TTER}/{c}/{f}" for c in TTE_ABD for f in ("R_main_results.csv", "tv_pp_full.rds")]),
+    # Cohort C 的时间零点是首剂 ICI，单独一个脚本
+    ("tte", "tte_cohort_c", "Rscript", f"{TTE}/03_tte_cohort_c_first_ici.R", [], {},
+     [f"{TTER}/cohort_C_ici_t0/R_main_results.csv", f"{TTEO}/step3_tte/cohortC_ici_t0/safety/E1_grade3_lab_cif.csv"]),
+    # IPCW 精简变量集敏感性（A、B、D 各跑一遍）
     ("tte", "tte_sens_ipcwmin", "Rscript", f"{TTE}/01_tte_engine.R", [TTE_DATA],
      {"TTE_IPCW_MINIMAL": "1", "TTE_OUT_SUFFIX": "_ipcwmin"},
-     [f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched_ipcwmin/R_main_results.csv",
-      f"{TTEO}/step3_tte/IT_RULES_R_cohorts/"
-      "cohort_deferredI_vs_deferredIT_ipcwmin/R_main_results.csv"]),
+     [f"{TTER}/{c}_ipcwmin/R_main_results.csv" for c in TTE_ABD]),
     ("tte", "tte_figures", "python3", f"{TTE}/02_tte_figures.py", [], {},
-     [f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched/R_Fig1_KM_full.png"]),
-    # 必须排在 tte_quality 之前：eFig_Quality_03b/04/07 都依赖这里产出的
-    # pathway_classification_table.csv。缺了不报错——03b/07 静默 SKIP，
-    # 04 走 `if d.pway.empty` 分支画一张 37KB 的「无法可视化」占位图。
-    ("tte", "tte_pathway", "Rscript", f"{TTE}/03_tte_pathway_classification.R",
-     ["{SB}"], {},
-     [f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched/"
-      "pathway_classification_table.csv"]),
+     [f"{TTER}/{c}/R_Fig1_KM_full.png" for c in TTE_ABD + ["cohort_C_ici_t0"]]),
+    # 质控图 06 读这里产出的 R_tv_ph_*.csv，必须排在 tte_quality 之前
+    ("tte", "tte_ph_panels", "Rscript", f"{TTE}/08_tte_ph_panels.R", [], {},
+     [f"{TTER}/{c}/R_tv_ph_dS.csv" for c in TTE_ABD + ["cohort_C_ici_t0"]]),
     ("tte", "tte_quality", "python3", f"{TTE}/04_tte_quality_figures.py", [], {},
-     [f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched/eFig_Quality_04_PSOverlap.png",
-      f"{TTEO}/step3_tte/IT_RULES_R_cohorts/cohort_3matched/"
-      "eFig_Quality_07_Trigger_Adherence.png"]),
+     [f"{TTER}/cohort_3matched/eFig_Quality_04_PSOverlap.png",
+      f"{TTER}/cohort_3matched/eFig_Quality_07_Trigger_Adherence.png"]),
+    ("tte", "tte_quality_cohort_c", "python3", f"{TTE}/09_tte_quality_figures_cohort_c.py", [], {},
+     [f"{TTER}/cohort_C_ici_t0/eFig_Quality_07_Trigger_Adherence.png"]),
+    ("tte", "tte_safety", "Rscript", f"{TTE}/10_laboratory_safety.R", [], {},
+     [f"{TTEO}/step3_tte/laboratory_safety/E1_grade3_lab_cif.csv"]),
+    ("tte", "tte_safety_figures", "python3", f"{TTE}/11_safety_figures.py", [], {},
+     [f"{TTEO}/step3_tte/laboratory_safety/eFig_safety_*.png"]),
     # ── TTE no-PSM 敏感性 ────────────────────────────────────────────────
     ("tte_nopsm", "nopsm_cohorts", "Rscript",
      f"{TTE}/sensitivity_no_psm/01_tte_engine_no_psm.R", [TTE_DATA], {},

@@ -11,20 +11,20 @@ PMID 40903028, 21-item checklist).
   02    Clone-Censor-Weight (CCW) timeline + N-flow + dual absolute/relative
         effect estimates (TARGET items 7, 8, 13)
   03    Love plot of SMD before vs after IPTW (TARGET item 9)
-  03b   Baseline distribution by arm: unweighted vs IPTW-weighted (item 9)
   04    Propensity-score overlap / positivity check
   05    IPCW weight diagnostics extended panel
   06    PH-assumption diagnostics + time-varying HR
-  07    Trigger-day distribution + trigger-to-immune delay + adherence stack
+  07    Trigger-day distribution + trigger-to-add-on delay + adherence stack
   08    Sensitivity landscape (forest, E-value tipping)
   09    Follow-up summary: reverse-KM, median FU, end-of-FU reasons,
         person-time (TARGET item 10)
-  10    Pre-MICE missingness pattern by treatment received + MICE methodology
-        (TARGET item 11)
+
+Needs R_tv_ph_*.csv from 08_tte_ph_panels.R for figure 06. Cohort C (time zero = first ICI dose) is drawn by
+09_tte_quality_figures_cohort_c.py with the functions of this file.
 
 Usage
 -----
-  python 04_tte_quality_figures.py                # both cohorts
+  python 04_tte_quality_figures.py                # Cohorts A, B, D
   python 04_tte_quality_figures.py cohort_7group_psm02
   python 04_tte_quality_figures.py /abs/path/to/cohort_dir
 """
@@ -103,6 +103,17 @@ LABEL_DYN_BY_COHORT = {
 # rather than timing. The protocol-specification and CCW-timeline figures describe a
 # 14-day early-combination arm, which does not exist in these cohorts.
 BOTH_ARMS_DYNAMIC = {'cohort_deferredI_vs_deferredIT'}
+ROWS_OVERRIDE = {}       # cohort -> list of (component, hypothetical RCT, emulated trial) rows for figure 01
+FOOTER01_OVERRIDE = {}   # cohort -> footer text for figure 01
+
+# Add-on regimen of (early arm, biomarker-guided arm), and the cohorts whose
+# adherence also requires the add-on type (an add-on of the other type within 30 days is a deviation).
+RX_TEXT = {'cohort_7group_psm02': ('ICI alone', 'ICI alone'),
+           'cohort_3matched': ('ICI + antiangiogenic', 'ICI + antiangiogenic'),
+           'cohort_adaptiveI_vs_triplet': ('ICI + antiangiogenic', 'ICI alone')}
+STRICT_TYPE = {'cohort_7group_psm02', 'cohort_adaptiveI_vs_triplet'}
+# Treatment indicator of the engine's (sensitivity-only) propensity model: any ICI in I_only mode (A, D), ICI + T in B
+PS_RX = {'cohort_adaptiveI_vs_triplet': 'I'}
 
 # =============================================================================
 # Style
@@ -127,7 +138,7 @@ OK_BOX    = dict(boxstyle='round,pad=0.45', facecolor='#EAF7EF',
                  edgecolor='#16A085', alpha=0.96, linewidth=0.8)
 
 plt.rcParams.update({
-    'font.family': 'sans-serif',
+    'font.family': ['Arial', 'DejaVu Sans'],
     'font.sans-serif': ['Arial', 'Helvetica', 'DejaVu Sans'],
     'font.size': 9,
     'axes.labelsize': 9.5,
@@ -290,8 +301,7 @@ def load_cohort(cohort_dir: str) -> CohortData:
         base = _read('R_Table2_baseline.csv'),
         clone = _read('R_clone_dataset.csv'),
         trig = _read('R_trigger_table.csv'),
-        # pway: cohort-specific; produced by 03_tte_pathway_classification.R
-        # (not by the main TTE engine), so it may be absent for new cohorts.
+        # pway: pathway table of earlier engine versions; absent now, R_adherence_table.csv is used instead.
         pway = _read('pathway_classification_table.csv', required=False),
         km_dyn   = _read('km_dynamic.csv'),
         km_early = _read('km_early_combo.csv'),
@@ -305,8 +315,7 @@ def load_cohort(cohort_dir: str) -> CohortData:
         fu_summary  = _read('R_followup_summary.csv', required=False),
         fu_revkm    = _read('R_followup_reverse_km.csv', required=False),
         miss        = _read('R_missingness.csv', required=False),
-        # Only written for the symmetric two-dynamic design (Cohort D); it carries the
-        # engine's own four-way deviation verdict, so the figure cannot drift from the
+        # The engine's own verdict per patient and arm, so the figure cannot drift from the
         # censoring that produced the estimate.
         adher       = _read('R_adherence_table.csv', required=False),
     )
@@ -344,14 +353,12 @@ def run_all_figures(d: CohortData):
     plot_fig01_target_trial(d)
     plot_fig02_ccw_process(d)
     plot_fig03_love_plot(d)
-    plot_fig03b_baseline_dist(d)
     plot_fig04_ps_overlap(d)
     plot_fig05_ipcw_diagnostics(d)
     plot_fig06_ph_timevarying(d)
     plot_fig07_trigger_adherence(d)
     plot_fig08_sensitivity_landscape(d)
     plot_fig09_followup(d)
-    plot_fig10_missingness(d)
 
 
 # =============================================================================
@@ -362,9 +369,12 @@ def plot_fig01_target_trial(d: CohortData):
     import textwrap as _tw
     rows = [
         ('Eligibility',
-         'Adult HCC patients receiving HAIC as first-line locoregional therapy',
-         'Same: HAIC-treated HCC patients in the study cohort '
-         f'(N = {d.n_eligible:,})'),
+         'Adults with high-risk unresectable HCC starting first-line HAIC',
+         'Patients of the study cohort starting first-line HAIC from January 2019, '
+         'whatever their later treatment'
+         + ('; excluded: ICI or antiangiogenic therapy before the first HAIC or without a start date'
+            if d.cohort in STRICT_TYPE else '')
+         + f' (N = {d.n_eligible:,})'),
         ('Time zero (T0)',
          'Date of randomisation',
          'Date of first HAIC infusion'),
@@ -372,33 +382,38 @@ def plot_fig01_target_trial(d: CohortData):
          ('(A) Deferred, biomarker-guided add-on of ICI alone\n'
           '(B) Deferred, biomarker-guided add-on of ICI + antiangiogenic')
          if d.both_dynamic else
-         (f'(A) Immediate add-on of {d.early_rx} at randomisation\n'
-          f'(B) Delayed / biomarker-guided dynamic {d.early_rx} via biomarker triggers'),
+         (f'(A) Immediate add-on of {RX_TEXT[d.cohort][0]} at randomisation\n'
+          f'(B) Deferred, biomarker-guided add-on of {RX_TEXT[d.cohort][1]} via biomarker triggers'),
          ('(A) Biomarker-guided ICI: add ICI alone once the ICI-alone trigger rules fire\n'
           '(B) Biomarker-guided ICI + antiangiogenic: add both agents once the doublet '
           'trigger rules fire. Both arms use the same two-layer rules (Layer 1: pre-HAIC '
           'bio-flags; Layer 2: post-HAIC AFP/PIVKA) with arm-specific cutpoints; the '
           'contrast is add-on type, not timing')
          if d.both_dynamic else
-         (f'(A) Early combination: add {d.early_rx} within 14 days of T0\n'
-          f'(B) Biomarker-guided: add {d.early_rx} only when triggered '
-          '(Layer 1: pre-HAIC bio-flags; Layer 2: post-HAIC AFP/PIVKA)')),
+         (f'(A) Early combination: add {RX_TEXT[d.cohort][0]} within 14 days of T0\n'
+          f'(B) Biomarker-guided: add {RX_TEXT[d.cohort][1]} only when triggered '
+          '(Layer 1: pre-HAIC bio-flags; Layer 2: post-HAIC AFP/PIVKA)'
+          + ('\nAdd-on type ascertained over the 30 days after ICI start; the other '
+             'type is a deviation' if d.cohort in STRICT_TYPE else ''))),
         ('Assignment',
          'Random (1:1)',
          'Clone every patient into both strategy arms; assignment '
          'enforced by artificial censoring when a clone violates its strategy'),
         ('Confounding',
          'Balanced by randomisation',
-         'Stabilised IPCW (pooled logistic, person-period, 99th-pctl truncated) '
-         'corrects for selection from artificial censoring; baseline IPTW used '
-         'for sensitivity'),
+         'Stabilised inverse-probability weights: a day-0 weight for clones that deviate on day 0 '
+         '(logistic over all eligible patients) x time-varying IPCW (monthly pooled logistic; baseline covariates, '
+         'calendar year of T0, time-updated biomarker changes, HAIC cycles and ALBI; '
+         '99th-pctl truncated) corrects for selection from artificial censoring; '
+         'baseline IPTW used for sensitivity only'),
         ('Grace period',
          'None (instantaneous start)',
          'Both strategies: 90 days from trigger day (matches clinical workflow); '
          'add-on type ascertained over the 30 days following ICI initiation'
          if d.both_dynamic else
          'Strategy A: 14 days from T0; Strategy B: 90 days from trigger day '
-         '(matches clinical workflow)'),
+         '(matches clinical workflow)'
+         + ('; add-on type: 30 days from ICI start' if d.cohort in STRICT_TYPE else '')),
         ('Follow-up',
          'From randomisation to death / censoring',
          'From T0 to death / loss-to-follow-up / administrative censor'),
@@ -417,19 +432,20 @@ def plot_fig01_target_trial(d: CohortData):
          'Guaranteed by randomisation (exchangeability)\n'
          'and protocol-defined intervention (consistency);\n'
          'positivity by design (1:1 allocation)',
-         'Exchangeability: IPTW (PS, RF-MICE imputed covariates)\n'
-         '  + IPCW for selection from artificial censoring;\n'
-         '  E-value (eFig_08B) for unmeasured confounders.\n'
-         'Positivity: PS clipped 5–95%, sw truncated at 99th %ile\n'
-         '  (overlap shown in eFig_04A/B; weight tails in eFig_05A).\n'
+         'Exchangeability: cloning at T0 + time-varying IPCW for selection from artificial '
+         'censoring (incl. calendar year); E-value (eFig_08B) for unmeasured confounders.\n'
+         'Positivity: T0 from 2019, when early ICI was in routine use; weights truncated at the '
+         '99th percentile (PS overlap in eFig_04A/B; weight tails in eFig_05A).\n'
          + ('Consistency: both strategies are biomarker-guided and differ in\n'
             '  add-on type (ICI alone vs ICI + antiangiogenic), each triggered\n'
             '  by its own pre-specified biomarker rules.'
             if d.both_dynamic else
-            'Consistency: drug strategies are well-defined\n'
-            '  (early add-on within 14 d; biomarker-guided dynamic triggered by\n'
-            '  pre-specified biomarker rules; eFig_07A/B).')),
+            'Consistency: drug strategies are well defined (early add-on within 14 d; '
+            'biomarker-guided add-on triggered by pre-specified biomarker rules'
+            + ('; add-on type fixed' if d.cohort in STRICT_TYPE else '') + '; eFig_07).')),
     ]
+
+    rows = ROWS_OVERRIDE.get(d.cohort, rows)
 
     # Column geometry: x_start, character width to wrap the cell to.
     COL_COMP_X, COL_COMP_W = 0.30, 11
@@ -504,8 +520,10 @@ def plot_fig01_target_trial(d: CohortData):
 
     # Footer note
     ax.text(0.20, -0.25,
+            FOOTER01_OVERRIDE.get(d.cohort) or
             'CCW = Clone-Censor-Weight. IPCW/IPTW = Inverse-Probability of Censoring/Treatment Weights. '
-            'PH = proportional hazards. RF-MICE = Random-Forest multivariate imputation by chained equations.\n'
+            'PH = proportional hazards. Missing baseline covariates in the censoring and propensity models '
+            'were set to the cohort median.\n'
             'Identifying assumptions follow the standard causal-inference triple (Hernán & Robins);\n'
             'this row aligns with TARGET Statement item 6 (JAMA 2025; PMID 40903028).',
             ha='left', fontsize=7, color=GRAY_MED, style='italic', linespacing=1.4)
@@ -559,7 +577,8 @@ def plot_fig02_ccw_process(d: CohortData):
           f'{d.dyn_label}', [
               (t0, 'Clone'),
               (gB - 1.2, 'Trigger'),
-              (gB, 'Add I' if d.both_dynamic else 'Add ' + d.early_rx),
+              (gB, 'Add I' if d.both_dynamic or RX_TEXT.get(d.cohort, ('', ''))[1] == 'ICI alone'
+                   else 'Add ' + d.early_rx),
               (end, 'OS endpoint'),
           ])
     # When both arms are biomarker-guided the lower arm is also trigger-driven,
@@ -633,24 +652,26 @@ def plot_fig02_ccw_process(d: CohortData):
         '#E8EAF6', COLOR_EARLY, fontsize=9, bold=True, color=COLOR_EARLY)
 
     # ─ Row 3 — Per-arm censoring + events ─
-    arrow(2.5, 72, 2.5, 67, color=COLOR_DYN)
-    arrow(7.5, 72, 7.5, 67, color=COLOR_EARLY)
+    arrow(2.5, 72, 2.5, 68.5, color=COLOR_DYN)
+    arrow(7.5, 72, 7.5, 68.5, color=COLOR_EARLY)
     pct_d = d.cens_dyn / max(d.n_eligible, 1) * 100
     pct_e = d.cens_early / max(d.n_eligible, 1) * 100
-    box(2.5, 60, 3.6, 13,
-        f'Artificially censored: {d.cens_dyn:,} ({pct_d:.1f}%)\n'
+    box(2.5, 59.5, 3.6, 16,
+        f'Deviated on day 0 (censored at T0): {d.n_eligible - d.n_dyn:,}\n'
+        f'Artificially censored later: {d.cens_dyn:,}\n'
         f'Events (deaths): {d.events_dyn:,}\n'
         f'ESS = {d.ess_dyn:.0f}',
-        '#FDE8E8', COLOR_DYN, fontsize=8.0, color=COLOR_DYN)
-    box(7.5, 60, 3.6, 13,
-        f'Artificially censored: {d.cens_early:,} ({pct_e:.1f}%)\n'
+        '#FDE8E8', COLOR_DYN, fontsize=7.6, color=COLOR_DYN)
+    box(7.5, 59.5, 3.6, 16,
+        f'Deviated on day 0 (censored at T0): {d.n_eligible - d.n_early:,}\n'
+        f'Artificially censored later: {d.cens_early:,}\n'
         f'Events (deaths): {d.events_early:,}\n'
         f'ESS = {d.ess_early:.0f}',
-        '#E8EAF6', COLOR_EARLY, fontsize=8.0, color=COLOR_EARLY)
+        '#E8EAF6', COLOR_EARLY, fontsize=7.6, color=COLOR_EARLY)
 
     # ─ Row 4 — Combine -> primary result (RELATIVE + ABSOLUTE, TARGET item 13)
-    arrow(2.5, 53, 5, 42)
-    arrow(7.5, 53, 5, 42)
+    arrow(2.5, 50.5, 5, 42)
+    arrow(7.5, 50.5, 5, 42)
 
     # Pull absolute effects: RMST diff at tau=24mo from Table3
     rmst24_txt = ''
@@ -697,10 +718,11 @@ def plot_fig02_ccw_process(d: CohortData):
     ax2.text(5, 6,
              ('Time zero: first HAIC  |  Grace (both strategies): 90 d from trigger\n'
               if d.both_dynamic else
-              'Time zero: first HAIC  |  Strategy A grace: 14 d  |  '
-              'Strategy B grace: 90 d from trigger\n') +
-             'IPCW truncation: 99th percentile  |  Bootstrap: 500 paired iterations  |  '
-             'RMST horizons \u03c4: 6, 12, 24, 36 mo',
+              'Time zero: first HAIC (2019 onward)  |  Strategy A grace: 14 d  |  '
+              'Strategy B grace: 90 d from trigger'
+              + ('  |  Add-on type: 30 d from ICI start' if d.cohort in STRICT_TYPE else '') + '\n') +
+             'Day-0 weight x time-varying IPCW incl. calendar year, truncated at 99th percentile  |  '
+             'Bootstrap: 500 (weights re-estimated)  |  RMST \u03c4: 6, 12, 24, 36 mo',
              ha='center', va='center', fontsize=7.4,
              color=GRAY_MED, style='italic', linespacing=1.6)
 
@@ -895,17 +917,21 @@ def _recover_ps(d: CohortData) -> Optional[pd.DataFrame]:
       treated:  sw_iptw = p_t / ps_clip   ->  ps = p_t / sw_iptw
       control:  sw_iptw = (1-p_t) / (1-ps_clip) -> ps = 1 - (1-p_t)/sw_iptw
     """
-    if d.pway.empty:
-        return None
     cl = d.clone[['patient_id', 'sw_iptw']].drop_duplicates('patient_id').copy()
-    pw = d.pway[['patient_id', 'actual_day']].copy()
-    pw['actual_day'] = pd.to_numeric(pw['actual_day'], errors='coerce')
-    pw['treated'] = (pw['actual_day'] < 9999).astype(int)
+    if d.pway.empty:
+        if d.adher.empty or 'treatment_added' not in d.adher.columns:
+            return None
+        pw = d.adher[['patient_id', 'treatment_added']].drop_duplicates('patient_id').rename(
+            columns={'treatment_added': 'treated'})
+    else:
+        pw = d.pway[['patient_id', 'actual_day']].copy()
+        pw['actual_day'] = pd.to_numeric(pw['actual_day'], errors='coerce')
+        pw['treated'] = (pw['actual_day'] < 9999).astype(int)
     df = cl.merge(pw[['patient_id', 'treated']], on='patient_id', how='left')
     df = df.dropna(subset=['treated', 'sw_iptw'])
     if df.empty:
         return None
-    p_t = df['treated'].mean()
+    p_t = pw['treated'].mean() if d.pway.empty else df['treated'].mean()
     df['ps'] = np.where(df['treated'] == 1,
                         p_t / df['sw_iptw'],
                         1.0 - (1.0 - p_t) / df['sw_iptw'])
@@ -928,7 +954,8 @@ def plot_fig04_ps_overlap(d: CohortData):
         save_fig(fig, d.out_dir, 'eFig_Quality_04_PSOverlap')
         return
 
-    p_t = ps_df['treated'].mean()
+    p_t = (d.adher.drop_duplicates('patient_id')['treatment_added'].mean()
+           if d.pway.empty and 'treatment_added' in d.adher.columns else ps_df['treated'].mean())
     ps_t = ps_df.loc[ps_df['treated'] == 1, 'ps'].values
     ps_c = ps_df.loc[ps_df['treated'] == 0, 'ps'].values
 
@@ -942,11 +969,11 @@ def plot_fig04_ps_overlap(d: CohortData):
     if len(ps_t) > 1:
         ax.hist(ps_t, bins=bins, density=True, alpha=0.45,
                 color=COLOR_DYN, edgecolor='white', linewidth=0.3,
-                label=f'Received {d.early_rx} (n={len(ps_t):,})')
+                label=f'Received {PS_RX.get(d.cohort, d.early_rx)} (n={len(ps_t):,})')
     if len(ps_c) > 1:
         ax.hist(ps_c, bins=bins, density=True, alpha=0.45,
                 color=COLOR_EARLY, edgecolor='white', linewidth=0.3,
-                label=f'No {d.early_rx} (n={len(ps_c):,})')
+                label=f'No {PS_RX.get(d.cohort, d.early_rx)} (n={len(ps_c):,})')
     # KDE overlay
     try:
         from scipy.stats import gaussian_kde
@@ -1007,11 +1034,11 @@ def plot_fig04_ps_overlap(d: CohortData):
     if len(w_t) > 1:
         ax3.hist(w_t, bins=40, alpha=0.55, color=COLOR_DYN,
                  edgecolor='white', linewidth=0.3,
-                 label=f'Received {d.early_rx}')
+                 label=f'Received {PS_RX.get(d.cohort, d.early_rx)}')
     if len(w_c) > 1:
         ax3.hist(w_c, bins=40, alpha=0.55, color=COLOR_EARLY,
                  edgecolor='white', linewidth=0.3,
-                 label=f'No {d.early_rx}')
+                 label=f'No {PS_RX.get(d.cohort, d.early_rx)}')
     ax3.axvline(1.0, color=GRAY_MED, ls='--', lw=0.7)
     ax3.set_xlabel('Stabilised IPTW weight (sw_iptw)')
     ax3.set_ylabel('Frequency')
@@ -1234,6 +1261,10 @@ def plot_fig06_ph_timevarying(d: CohortData):
     df = d.clone[['patient_id', 'arm', 'os_m', 'event', 'sw']].copy()
     df = df[df['os_m'] > 0].dropna(subset=['os_m', 'event', 'sw'])
     df['A'] = (df['arm'] == 'dynamic').astype(int)
+    # Time-varying IPCW: weights live on (start, stop] rows, so panels A, C and D are
+    # read from 08_tte_ph_panels.R output (same coxph/survfit model as the engine).
+    _tv = lambda n: os.path.join(d.out_dir, n)
+    TV = os.path.exists(_tv('R_tv_ph_schoenfeld.csv'))
 
     fig = plt.figure(figsize=(7.6, 7.0))
     gs = fig.add_gridspec(2, 2, hspace=0.42, wspace=0.30)
@@ -1245,26 +1276,30 @@ def plot_fig06_ph_timevarying(d: CohortData):
     fit_df = df[['os_m', 'event', 'A']].copy()
     fit_df['weights'] = df['sw'].values
     try:
-        cph.fit(fit_df, duration_col='os_m', event_col='event',
-                weights_col='weights', robust=True, show_progress=False)
-        sch = cph.compute_residuals(fit_df, kind='scaled_schoenfeld')
-        # `sch.index` from lifelines is in transformed (rank-like) units when
-        # the model has weights. Re-anchor to the actual event months by
-        # mapping the sorted index → sorted observed event times.
-        ev_months = np.sort(df.loc[df['event'] == 1, 'os_m'].values)
-        sch_t_raw = np.asarray(sch.index, dtype=float)
-        sch_v = sch['A'].values
-        # Map raw index (whatever the unit) to event-time months by rank
-        order_raw = np.argsort(sch_t_raw)
-        ranks = np.empty_like(order_raw)
-        ranks[order_raw] = np.arange(len(order_raw))
-        if len(ev_months) >= len(sch_t_raw):
-            sch_t = ev_months[ranks]
+        if TV:
+            _s = pd.read_csv(_tv('R_tv_ph_schoenfeld.csv'))
+            sch_t = _s['time'].values; sch_v = _s['resid'].values
         else:
-            # Fallback: stretch ev_months to match length
-            sch_t = np.interp(ranks,
-                              np.linspace(0, len(ranks) - 1, len(ev_months)),
-                              ev_months)
+            cph.fit(fit_df, duration_col='os_m', event_col='event',
+                    weights_col='weights', robust=True, show_progress=False)
+            sch = cph.compute_residuals(fit_df, kind='scaled_schoenfeld')
+            # `sch.index` from lifelines is in transformed (rank-like) units when
+            # the model has weights. Re-anchor to the actual event months by
+            # mapping the sorted index → sorted observed event times.
+            ev_months = np.sort(df.loc[df['event'] == 1, 'os_m'].values)
+            sch_t_raw = np.asarray(sch.index, dtype=float)
+            sch_v = sch['A'].values
+            # Map raw index (whatever the unit) to event-time months by rank
+            order_raw = np.argsort(sch_t_raw)
+            ranks = np.empty_like(order_raw)
+            ranks[order_raw] = np.arange(len(order_raw))
+            if len(ev_months) >= len(sch_t_raw):
+                sch_t = ev_months[ranks]
+            else:
+                # Fallback: stretch ev_months to match length
+                sch_t = np.interp(ranks,
+                                  np.linspace(0, len(ranks) - 1, len(ev_months)),
+                                  ev_months)
 
         ax.scatter(sch_t, sch_v, s=8, color=GRAY_LIGHT, alpha=0.55,
                    edgecolors='none', label='Scaled Schoenfeld')
@@ -1289,7 +1324,8 @@ def plot_fig06_ph_timevarying(d: CohortData):
             ph_p_calc = ph.summary['p'].iloc[0]
         except Exception:
             ph_p_calc = d.ph_p
-        msg = (f'cox.zph (R): {fmt_p(d.ph_p)}\n'
+        msg = (f'cox.zph (R): {fmt_p(d.ph_p)}' if TV else
+               f'cox.zph (R): {fmt_p(d.ph_p)}\n'
                f'lifelines: {fmt_p(ph_p_calc)}')
         box_style = WARN_BOX if d.ph_violated else OK_BOX
         ax.text(0.97, 0.95, msg, transform=ax.transAxes,
@@ -1328,7 +1364,12 @@ def plot_fig06_ph_timevarying(d: CohortData):
     panel_label(ax3, 'C')
     segments = [(0, 6), (6, 12), (12, 24), (24, 36)]
     seg_hr, seg_lo, seg_hi, seg_lab = [], [], [], []
-    for lo, hi in segments:
+    if TV:
+        for _, r in pd.read_csv(_tv('R_tv_ph_segments.csv')).iterrows():
+            seg_hr.append(float(r['HR'])); seg_lo.append(float(r['HR_lo'])); seg_hi.append(float(r['HR_hi']))
+            seg_lab.append(f"{int(r['lo'])}\u2013{int(r['hi'])} m\n" +
+                           (f"(events={int(r['events'])})" if pd.notna(r['HR']) else '(n events <5)'))
+    for lo, hi in ([] if TV else segments):
         seg_df = df.copy()
         # Censor at hi; consider only follow-up up to hi
         seg_df['_t'] = np.minimum(seg_df['os_m'], hi)
@@ -1377,7 +1418,7 @@ def plot_fig06_ph_timevarying(d: CohortData):
     ax3.axvline(1.0, color=GRAY_MED, ls='--', lw=0.7)
     ax3.set_yticks(np.append(y_pos, -0.7))
     ax3.set_yticklabels(seg_lab + ['Overall'], fontsize=7.5)
-    ax3.set_xlabel('Hazard ratio (Biomarker-guided vs Early Combo)')
+    ax3.set_xlabel(f'Hazard ratio ({d.dyn_label} vs {d.early_label})')
     ax3.set_xlim(left=max(0.05, min([x for x in seg_lo if not np.isnan(x)] + [d.hr_lo]) - 0.15),
                  right=max([x for x in seg_hi if not np.isnan(x)] + [d.hr_hi]) * 2.0)
     ax3.set_ylim(-1.4, len(segments) - 0.2)
@@ -1425,9 +1466,13 @@ def plot_fig06_ph_timevarying(d: CohortData):
         deltas_boot[b] = s_d_b - s_e_b
     ci_lo = np.percentile(deltas_boot, 2.5, axis=0)
     ci_hi = np.percentile(deltas_boot, 97.5, axis=0)
+    if TV:
+        _d = pd.read_csv(_tv('R_tv_ph_dS.csv'))
+        t_grid = _d['t'].values; delta = _d['delta'].values
+        ci_lo = _d['ci_lo'].values; ci_hi = _d['ci_hi'].values
 
     ax4.plot(t_grid, delta * 100, color=COLOR_DYN, lw=1.8,
-             label='\u0394 S(t) (Biomarker-guided - Early)')
+             label=f'\u0394 S(t) ({d.dyn_label} \u2212 {d.early_label})')
     ax4.fill_between(t_grid, ci_lo * 100, ci_hi * 100,
                      color=COLOR_DYN, alpha=0.18, lw=0,
                      label='95% bootstrap CI')
@@ -1453,6 +1498,8 @@ def plot_fig07_trigger_adherence(d: CohortData):
     """Trigger-day distribution + trigger-to-immune delay + adherence cases."""
     if d.both_dynamic:
         return plot_fig07_dual_dynamic(d)
+    if not d.adher.empty and 'addon_day' in d.adher.columns:
+        return plot_fig07_engine_timing(d)
     if d.pway.empty:
         print('  [SKIP] eFig_Quality_07 — pathway_classification_table.csv missing')
         return
@@ -1698,7 +1745,120 @@ ADHERENCE_COLOR = {
     # The deviation that only exists in this design gets its own colour so the
     # reader can see at a glance how much of the censoring it accounts for.
     'Non-adherent: wrong add-on type':      COLOR_PURP,
+    'Adherent: add-on as required':         COLOR_GREEN,
+    'Adherent: no add-on':                  '#7FD4C1',
+    'Non-adherent: not started by day 14':  '#5D6D7E',
+    'Died before the deviation date':       '#BDBDBD',
 }
+TIMING_ORDER = ['Adherent: add-on as required', 'Adherent: no add-on', 'Died before the deviation date',
+                'Non-adherent: added before trigger', 'Non-adherent: added without trigger',
+                'Non-adherent: not added within grace', 'Non-adherent: not started by day 14',
+                'Non-adherent: wrong add-on type']
+
+
+def plot_fig07_engine_timing(d: CohortData):
+    """Trigger mechanics and adherence for the timing cohorts, from the engine's per-clone verdict.
+
+    Panels A-C describe the biomarker-guided arm (trigger day, rule that fired, trigger-to-add-on interval);
+    panel D gives every clone's adherence category in both arms. A clone whose deviation date fell after its
+    death was never artificially censored; it is shown as 'Died before the deviation date'.
+    """
+    a = d.adher.copy()
+    for c in ('arm_trigger_day', 'addon_day'):
+        a[c] = pd.to_numeric(a[c], errors='coerce')
+    a.loc[a.adherence.str.startswith('Non') & (a.censored == 0), 'adherence'] = 'Died before the deviation date'
+    g = a[a.arm == 'dynamic'].copy()
+    rx_dyn = RX_TEXT.get(d.cohort, ('add-on', 'add-on'))[1]
+
+    fig = plt.figure(figsize=(8.6, 7.0))
+    gs = fig.add_gridspec(2, 2, hspace=0.72, wspace=0.34)
+
+    ax = fig.add_subplot(gs[0, 0])
+    panel_label(ax, 'A')
+    A_CAP = 730
+    v = g.loc[g.arm_triggered == 1, 'arm_trigger_day'].dropna().values
+    ax.hist(v[v <= A_CAP], bins=np.linspace(0, A_CAP, 25), color=COLOR_DYN, alpha=0.8,
+            edgecolor='white', linewidth=0.4)
+    ax.axvline(np.median(v), color=GRAY_DARK, ls='--', lw=0.8)
+    ax.text(0.97, 0.95, f'triggered n = {len(v):,} of {len(g):,}\nmedian {np.median(v):.0f} d '
+            f'(IQR {np.percentile(v, 25):.0f}\u2013{np.percentile(v, 75):.0f})',
+            transform=ax.transAxes, ha='right', va='top', fontsize=6.6, bbox=STATS_BOX)
+    if (v > A_CAP).any():
+        ax.text(0.97, 0.55, f'{int((v > A_CAP).sum())} triggers beyond {A_CAP} d not shown',
+                transform=ax.transAxes, fontsize=6.2, ha='right', color=GRAY_MED, style='italic')
+    ax.set_xlim(0, A_CAP)
+    ax.set_xlabel('Trigger day (days from T0)')
+    ax.set_ylabel('Number of patients')
+    ax.set_title(f'Trigger-day distribution ({d.dyn_label} arm)', fontsize=9.5, pad=6)
+
+    ax2 = fig.add_subplot(gs[0, 1])
+    panel_label(ax2, 'B')
+    g['bucket'] = g['trigger_stage'].map(_stage_bucket)
+    order = ['Never triggered', 'Layer 1 (cycle \u2264 3)', 'Layer 1 (cycle 4\u20135)',
+             'Layer 1 (cycle \u2265 6)', 'Layer 1 (other)', 'Layer 2 (post-HAIC AFP/PIVKA)']
+    order = [o for o in order if (g['bucket'] == o).any()]
+    cnt = g['bucket'].value_counts()
+    y = np.arange(len(order))
+    ax2.barh(y, [cnt.get(o, 0) for o in order], color=COLOR_DYN, alpha=0.85, height=0.6)
+    for yi, o in zip(y, order):
+        ax2.text(cnt.get(o, 0), yi, f' {cnt.get(o, 0):,}', va='center', fontsize=6.8, color=GRAY_DARK)
+    ax2.set_yticks(y)
+    ax2.set_yticklabels(order, fontsize=7)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0, max(cnt.max() * 1.18, 1))
+    ax2.set_xlabel('Number of patients')
+    ax2.set_title('Which rule fired', fontsize=9.5, pad=6)
+
+    ax3 = fig.add_subplot(gs[1, 0])
+    panel_label(ax3, 'C')
+    sub = g[(g.arm_triggered == 1) & (g.addon_day < 9999)].copy()
+    dl = (sub.addon_day - sub.arm_trigger_day).values
+    C_LO, C_HI = -200, 400
+    ax3.hist(dl[(dl >= C_LO) & (dl <= C_HI)], bins=np.linspace(C_LO, C_HI, 25), color=COLOR_DYN,
+             alpha=0.8, edgecolor='white', linewidth=0.4)
+    ax3.set_xlim(C_LO, C_HI)
+    ax3.axvline(0, color=GRAY_MED, ls='--', lw=0.8)
+    ax3.axvline(90, color='#C0392B', ls='--', lw=0.9)
+    ax3.set_xlabel('Days from trigger to first ICI dose' if rx_dyn == 'ICI alone' else
+                   'Days from trigger to ICI + antiangiogenic (later start)')
+    ax3.set_ylabel('Number of patients')
+    ax3.set_title('Trigger-to-add-on interval', fontsize=9.5, pad=6)
+    note = (f'Triggered patients given the add-on (n = {len(dl):,}).\n'
+            'Dashed red = 90-d grace cap; < 0 = given before the trigger.')
+    out = int(((dl < C_LO) | (dl > C_HI)).sum())
+    if out:
+        note += f'\n{out} values outside {C_LO} to {C_HI} d not shown'
+    ax3.text(0.0, -0.30, note, transform=ax3.transAxes, fontsize=6.2, va='top', ha='left',
+             color=GRAY_MED, style='italic')
+
+    ax4 = fig.add_subplot(gs[1, 1])
+    panel_label(ax4, 'D')
+    arms = [('dynamic', d.dyn_label), ('early_combo', d.early_label)]
+    cats = [c for c in TIMING_ORDER if (a['adherence'] == c).any()]
+    ypos = np.arange(len(arms))[::-1]
+    seen = set()
+    for i, (key, lbl) in enumerate(arms):
+        cn = a[a.arm == key]['adherence'].value_counts()
+        n_tot = int(cn.sum()); left = 0.0
+        for cat in cats:
+            v_ = int(cn.get(cat, 0))
+            if not v_:
+                continue
+            ax4.barh(ypos[i], v_, left=left, height=0.5, color=ADHERENCE_COLOR[cat], edgecolor='white',
+                     linewidth=0.6, label=None if cat in seen else cat)
+            seen.add(cat)
+            if v_ / n_tot >= 0.07:
+                ax4.text(left + v_ / 2, ypos[i], f'{v_:,}', ha='center', va='center', fontsize=6.6,
+                         color='white', fontweight='bold')
+            left += v_
+    ax4.set_yticks(ypos)
+    ax4.set_yticklabels([lbl for _k, lbl in arms], fontsize=7.5)
+    ax4.set_xlabel('Number of clones (of %s cloned into each arm)' % f'{len(g):,}')
+    ax4.legend(fontsize=5.8, frameon=False, loc='upper center', bbox_to_anchor=(0.5, -0.30), ncol=2)
+    ax4.set_title('Strategy adherence and reason for artificial censoring', fontsize=9.5, pad=6)
+
+    fig.suptitle(f'Trigger Mechanics and Adherence \u2014 {d.label}', fontsize=11.5, fontweight='bold', y=1.00)
+    save_fig(fig, d.out_dir, 'eFig_Quality_07_Trigger_Adherence')
 
 
 def _stage_bucket(stage) -> str:
@@ -1923,7 +2083,7 @@ def plot_fig08_sensitivity_landscape(d: CohortData):
                 f'{row["HR"]:.2f} ({row["CI_lo"]:.2f}\u2013{row["CI_hi"]:.2f})  '
                 f'P={fmt_p_short(row["P"])}',
                 fontsize=7.2, va='center', color=GRAY_DARK)
-    ax.set_xlabel('Hazard ratio (Biomarker-guided vs Early Combo)')
+    ax.set_xlabel(f'Hazard ratio ({d.dyn_label} vs {d.early_label})')
     ax.set_xscale('log')
     ax.set_xticks([0.3, 0.5, 0.75, 1.0, 1.5, 2.0])
     ax.get_xaxis().set_major_formatter(mticker.FuncFormatter(

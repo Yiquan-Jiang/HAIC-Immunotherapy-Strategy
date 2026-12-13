@@ -2,7 +2,7 @@
 # =============================================================================
 # TTE companion (no PSM): Real-world treatment pathways across the TTE cohorts
 # =============================================================================
-# Status  : EXPLORATORY / SENSITIVITY — mirrors 03_tte_pathway_classification.R but
+# Status  : EXPLORATORY / SENSITIVITY — pathway classification for the figures here;
 #           targets the no-PSM TTE output tree.
 # Purpose : For each cohort produced by 01_tte_engine_no_psm.R, visualise
 #           the ACTUAL treatment paths patients followed — assessing how often

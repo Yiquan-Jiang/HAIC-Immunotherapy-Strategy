@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Figure 7 — Target trial emulation（CCW + IPCW）。
+"""Target trial emulation figure: one row per cohort (A-D), KM (left) and RMST differences (right).
 
-三行（三个队列）× 2 列（KM | 主森林）。业主 2026-08-01 裁决：敏感性分析森林图
-不放进 Figure 7，留作补充材料。小标题已改为「谁 vs 谁」形式。
-
-业主 2026-08-08 裁决：第三行由 cohort_adaptiveI_vs_triplet（延迟 ICI vs 同期
-ICI+抗血管）换成 cohort_deferredI_vs_deferredIT（两臂均为生物标志物导向，只差
-触发时加不加抗血管药）。被换下的队列仍保留在正文与补充材料中，只是不进主图。
+A, B and D come from 01_tte_engine.R, C (time zero = first ICI dose) from 03_tte_cohort_c_first_ici.R; the panels
+are drawn by 02_tte_figures.py. Sensitivity forests stay in the supplement.
 """
 import os
 import os as _os, sys as _sys
@@ -15,10 +11,8 @@ from paths import *  # noqa: E402,F401  — workspace layout (see common/paths.p
 from figure_utils import TTE, hstack, stack_images
 
 B = os.path.join(TTE, "output", "step3_tte", "IT_RULES_R_cohorts")
-# 行序与正文的 Cohort 命名对齐：panel A=Cohort A、B=Cohort B、C=Cohort D。
-# （旧版 panel A 装的是 Cohort B，与正文错位，2026-08-08 一并修正。）
 COHORTS = [("A", "cohort_7group_psm02"), ("B", "cohort_3matched"),
-           ("C", "cohort_deferredI_vs_deferredIT")]
+           ("C", "cohort_C_ici_t0"), ("D", "cohort_adaptiveI_vs_triplet")]
 
 if __name__ == "__main__":
     print("Figure 7 — TTE")
